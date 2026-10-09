@@ -6,7 +6,7 @@
 - The user’s current instructions take priority. This is the successor project; legacy plans are evidence, not an active queue.
 - Keep `C:\Dev\1.0BETA`, `C:\Dev\3.2` and `C:\Dev\LW_Upload` read-only while working on this successor unless the user explicitly requests a bounded change there.
 - Work on one active delivery item at a time. Put new ideas into the deferred list rather than expanding the current item.
-- Platform, production framework and backend provisioning remain undecided until the recorded architecture/feasibility decision.
+- Platform and production framework remain undecided until the recorded architecture/feasibility decision. Supabase is the owner-designated development target in `docs/ENVIRONMENTS.md`; do not treat recorded settings as verified or the link as authorization to change backend data.
 
 ## Student and teacher experience
 

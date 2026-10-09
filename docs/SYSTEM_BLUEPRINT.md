@@ -1,7 +1,7 @@
 # Laro’t Wika system blueprint
 
 Status: proposed behavior and logical architecture. Updated 9 October 2026, Asia/Manila.
-No production stack is selected and no service described here is implemented by this foundation.
+The production stack remains open. Supabase is the owner-designated development target in [the environment record](ENVIRONMENTS.md); no service described here is implemented or verified by this foundation.
 
 ## First classroom story
 

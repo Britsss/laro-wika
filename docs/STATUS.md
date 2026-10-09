@@ -8,6 +8,13 @@ Updated 9 October 2026, Asia/Manila.
 
 **Exactly one next action:** review the proposed student journey and representative asset direction before building the first fictional HTML prototype.
 
+## Supabase development target — 9 October
+
+- The owner supplied the dashboard link for project `wsyzvaukhyclkjtyjezr`. Recorded it as the successor’s intended development target in `docs/ENVIRONMENTS.md`; the recommended display name and setup toggles remain unverified.
+- Changed `README.md`, `AGENTS.md`, `docs/PRODUCT_BRIEF.md`, `docs/SYSTEM_BLUEPRINT.md` and this status to distinguish the selected development provider from the still-open production/platform decisions.
+- Checks: extracted the project reference from the supplied URL, reviewed documentation consistency, and checked relative links, whitespace and the single next action. The authenticated dashboard was unavailable through the web tool; no Supabase connector was available. No backend read/write, key access, CLI link, migration, account creation or application connection occurred.
+- Limitations: actual name, region, provisioning status, database contents, Data API/grant defaults, RLS defaults/policies and GitHub integration have not been inspected. The HTML prototype remains fictional and independent of Supabase. The product-review action above is unchanged.
+
 ## Foundation record
 
 - The owner created the private `Britsss/laro-wika` repository with an initial README. Repository identity and visibility were confirmed from the owner’s screenshot. Local Git authentication succeeded and the repository was cloned into `C:\Dev\Laro’t Wika` from initial commit `987553d`.
@@ -17,7 +24,7 @@ Updated 9 October 2026, Asia/Manila.
 
 ## Scope and remaining decisions
 
-- Platform, production framework, service technology and hosting are undecided.
+- Platform, production framework and hosting are undecided. Supabase is the owner-designated development backend; project settings, schema, access policies, application connection and production architecture remain unverified or undecided.
 - The initial HTML proposal uses fictional data and simulated responses. Student Home → reading → one Pili-salita activity → feedback → result/progress is the proposed first journey; reading-only lessons remain supported.
 - Owner review of the new blueprint, representative art selection, teacher content review and learner usability testing are pending.
 - Legacy source remains in its existing folders. No beta source, database configuration, private manuscript, learner records or old Git history was copied here. Its uncommitted source has not been turned into a frozen successor baseline; complete the reference inventory before reusing implementation or assets.

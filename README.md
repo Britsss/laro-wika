@@ -2,7 +2,7 @@
 
 An illustrated Filipino learning adventure for Grade 6 learners, with teacher-managed classroom tools.
 
-**Stage: product planning and prototype preparation.** This repository starts the successor to the legacy 1.0BETA application. It does not contain a production app, connected backend or completed HTML prototype yet. The final platform and implementation stack are undecided.
+**Stage: product planning and prototype preparation.** This repository starts the successor to the legacy 1.0BETA application. It does not contain a production app, connected backend or completed HTML prototype yet. The final platform and production architecture are undecided. The owner has designated a Supabase development project; its settings and connection remain unverified.
 
 ## Start here
 
@@ -10,6 +10,7 @@ An illustrated Filipino learning adventure for Grade 6 learners, with teacher-ma
 - [Product brief](docs/PRODUCT_BRIEF.md)
 - [System blueprint](docs/SYSTEM_BLUEPRINT.md)
 - [Art and generated-asset direction](docs/ASSET_DIRECTION.md)
+- [Development environment record](docs/ENVIRONMENTS.md)
 - [Working agreement](AGENTS.md)
 - [Contribution workflow](CONTRIBUTING.md)
 

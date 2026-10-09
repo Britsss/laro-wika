@@ -30,7 +30,7 @@ Reading confidence, device familiarity, connectivity and classroom conditions ne
 
 ## First prototype boundary
 
-The proposed medium is interactive HTML with fictional data and simulated service behavior. The production platform, framework, database and hosting remain undecided.
+The proposed medium is interactive HTML with fictional data and simulated service behavior. The production platform, framework and hosting remain undecided. Supabase is the owner-designated development backend in [the environment record](ENVIRONMENTS.md); schema, access policies and production architecture remain to be designed and verified.
 
 Student priority: Home → assigned reading → optional three-question Pili-salita activity → feedback → result → progress.
 
