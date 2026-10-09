@@ -1,0 +1,44 @@
+# Secrets, credentials and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+export_credentials.cfg
+secrets/
+credentials/
+**/session.cfg
+**/session.json
+
+# Private research and real learner data
+Manuscript/
+manuscript/
+private/
+data/real/
+
+# Generated output and dependencies
+node_modules/
+.godot/
+__pycache__/
+*.pyc
+build/
+dist/
+output/
+tmp/
+.tools/
+coverage/
+*.log
+
+# Provider-local state
+supabase/.temp/
+supabase/.branches/
+.local/
+
+# Operating system files
+.DS_Store
+Thumbs.db
+Desktop.ini
