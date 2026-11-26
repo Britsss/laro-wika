@@ -1,0 +1,344 @@
+extends RefCounted
+signal progress
+## Durable student state. Storage is injected; production uses Android Keystore only.
+const TRANSIENT := ["network", "unconfirmed", "response", "service_unavailable", "provider"]
+const WRITES := ["reading", "start_attempt", "answer", "start_activity", "submit_activity", "advance_activity", "pause_activity", "resume_activity"]
+const WAITING := "Naka-save sa device · makukuha ang resulta pagkatapos mag-sync."
+var vault: Object
+var partition := ""
+var state: Dictionary = {}
+var offline := false
+var syncing := false
+var storage_error := ""
+var download_error := ""
+var online_data: Dictionary = {}
+var active := true
+
+func decode(raw: String) -> Variant:
+	var parser := JSON.new()
+	return parser.data if parser.parse(raw) == OK else null
+
+func open(storage: Object, url: String, identity: String) -> void:
+	vault = storage
+	partition = (url + "\n" + identity).sha256_text()
+	state = {"version":1, "url":url, "user_id":identity, "profile":{}, "class":{}, "workspace":{}, "downloads":{}, "queue":[], "bindings":{}, "blocked":false, "conflicts":[]}
+	var raw: String = vault.loadLearning(partition)
+	if raw.is_empty():
+		if vault.has_method("hasLearning") and vault.hasLearning(partition):
+			storage_error = "Hindi mabasa ang naka-save na gawain. Huwag i-clear ang app storage; lumapit sa guro."
+		return
+	var saved: Variant = decode(raw)
+	if not saved is Dictionary or saved.get("version") != 1 or saved.get("url") != url or saved.get("user_id") != identity or not saved.get("queue") is Array or not saved.get("downloads") is Dictionary or not saved.get("workspace") is Dictionary:
+		storage_error = "Hindi mabasa ang naka-save na gawain. Lumapit sa guro."
+		return
+	state = saved
+
+func failure(code: String, message: String) -> Dictionary:
+	return {"error":{"code":code, "message":message}}
+
+func commit(next: Dictionary) -> bool:
+	if not active or not storage_error.is_empty():
+		return false
+	if not vault.saveLearning(partition, JSON.stringify(next)):
+		download_error = "Hindi ma-save sa device. Magbakante ng storage at subukan muli; nananatili ang dating naka-save."
+		return false
+	state = next
+	return true
+
+func enroll(profile: Dictionary, classroom: Dictionary) -> bool:
+	var next := state.duplicate(true)
+	if not next["class"].is_empty() and next["class"].get("id") != classroom.get("id"):
+		next.workspace = {}
+		next.downloads = {}
+		for entry in next.queue:
+			entry.conflict = true
+		next.conflicts.append("Nagbago ang klase. Hindi ipapadala sa bagong klase ang dating gawain.")
+	# Never persist credentials or a teacher/roster profile.
+	next.profile = {}
+	for key in ["id", "username", "first_name", "last_name", "display_name", "class_id", "must_change_password", "enrollment_confirmed"]:
+		if profile.has(key):
+			next.profile[key] = profile[key]
+	next["class"] = {"id":classroom.get("id", ""), "name":classroom.get("name", ""), "active":classroom.get("active", true)}
+	if classroom.has("code"):
+		next["class"]["code"] = classroom.code
+	next.blocked = false
+	return commit(next)
+
+func can_restore() -> bool:
+	return storage_error.is_empty() and not state.get("blocked", false) and not state.profile.is_empty() and not state.profile.get("must_change_password", true) and state.profile.get("enrollment_confirmed", false) and not state.workspace.is_empty()
+
+func pending_count() -> int:
+	return state.get("queue", []).size()
+
+func lock() -> void:
+	var next := state.duplicate(true)
+	next.blocked = true
+	commit(next)
+
+func clear() -> bool:
+	return vault.clearLearning(partition)
+
+func view() -> Dictionary:
+	var data: Dictionary = state.workspace.duplicate(true)
+	var lessons: Array = []
+	for header in data.get("lessons", []):
+		var cached: Dictionary = state.downloads.get(header.id, {})
+		if valid_download(cached):
+			lessons.append(decode(cached.payload))
+		else:
+			var unavailable: Dictionary = header.duplicate(true)
+			unavailable._unavailable = true
+			if not offline:
+				for live in online_data.get("lessons", []):
+					if live.id == header.id:
+						unavailable = live.duplicate(true)
+			lessons.append(unavailable)
+	data.lessons = lessons
+	for entry in state.queue:
+		if not entry.get("conflict", false):
+			reduce(data, entry.body)
+	return data
+
+func valid_download(entry: Dictionary) -> bool:
+	var payload: String = entry.get("payload", "")
+	return entry.get("status") == "ready" and not payload.is_empty() and payload.to_utf8_buffer().size() == int(entry.get("size_bytes", -1)) and payload.sha256_text() == entry.get("checksum") and decode(payload) is Dictionary
+
+func status(id: String) -> String:
+	var entry: Dictionary = state.downloads.get(id, {})
+	if valid_download(entry):
+		return "Available offline · Magagamit kahit walang internet"
+	return "" if entry.get("status") == "downloading" else "Download failed · Kailangan ng internet; subukan muli"
+
+func find_record(data: Dictionary, collection: String, lesson_id: String, activity_id := "", kind := "") -> Dictionary:
+	var found: Dictionary = {}
+	for row in data.get(collection, []):
+		if row.lesson_id == lesson_id and (activity_id.is_empty() or row.get("activity_id") == activity_id) and (kind.is_empty() or row.get("kind") == kind):
+			if not kind.is_empty() or found.get("kind") != "assessment":
+				found = row
+	return found
+
+func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
+	var lesson: Dictionary = {}
+	for item in data.get("lessons", []):
+		if item.id == body.lesson_id:
+			lesson = item
+	if lesson.is_empty() or lesson.get("_unavailable", false):
+		return failure("offline_unavailable", "Kailangan munang ma-download ang aralin habang online.")
+	var action: String = body.action
+	if action == "reading":
+		var row := find_record(data, "reading", body.lesson_id)
+		if row.is_empty():
+			row = {"lesson_id":body.lesson_id,"page":0,"complete":false}
+			data.get_or_add("reading", []).append(row)
+		row.page = body.page
+		row.complete = row.complete or body.complete
+		row.pending_sync = true
+		return {"reading":row,"pending_sync":true}
+	var activity: Dictionary = {}
+	if action.contains("activity"):
+		for item in lesson.content.get("activities", []):
+			if item.id == body.get("activity_id"):
+				activity = item
+		if activity.is_empty():
+			return failure("offline_unavailable", "Hindi available ang larong ito offline.")
+	var collection := "activity_attempts" if not activity.is_empty() else "attempts"
+	var row := find_record(data, collection, body.lesson_id, body.get("activity_id", ""))
+	if action == "start_activity":
+		row = find_record(data, collection, body.lesson_id, body.activity_id, "practice" if body.get("practice", false) or activity.mode in ["flashcard", "typing"] else "assessment")
+	if body.has("attempt_id"):
+		for candidate in data.get(collection, []):
+			if candidate.id == body.attempt_id or candidate.id == state.bindings.get(body.attempt_id, ""):
+				row = candidate
+	if action in ["start_attempt", "start_activity"]:
+		if lesson.content.get("kind", "lesson") != "game" and not find_record(data, "reading", body.lesson_id).get("complete", false):
+			return failure("not_ready", "Tapusin muna ang pagbasa.")
+		if row.is_empty() or (body.get("practice", false) and (not row.get("pending_sync", false) or row.complete)):
+			row = {"id":body.get("local_id", body.operation_id),"lesson_id":body.lesson_id,"answers":[],"complete":false,"score":null,"total":lesson.content.get("questions", []).size(),"state":"active"}
+			if not activity.is_empty():
+				row.merge({"activity_id":activity.id,"mode":activity.mode,"kind":"practice" if body.get("practice", false) or activity.mode in ["flashcard", "typing"] else "assessment","total":activity.items.size(),"deadline":null,"remaining_ms":0}, true)
+			data.get_or_add(collection, []).append(row)
+		# Do not mark an already confirmed complete record pending merely by opening it.
+		if not row.complete:
+			row.pending_sync = true
+	elif row.is_empty():
+		return failure("not_ready", "Buksan muna ang parehong gawain.")
+	elif action in ["answer", "submit_activity"]:
+		if int(body.index) != row.answers.size() or row.complete:
+			return failure("operation_conflict", "Naka-lock na ang sagot na ito.")
+		if action == "answer":
+			row.answers.append({"choice":body.choice,"pending_sync":true})
+		else:
+			var answer := {"response":body.response,"pending_sync":true}
+			if activity.mode == "flashcard":
+				answer.rating = body.response
+				answer.meaning = activity.items[int(body.index)].meaning
+			row.answers.append(answer)
+		row.complete = row.answers.size() == int(row.total)
+		row.state = "complete" if row.complete else "feedback"
+		row.score = null
+		row.pending_sync = true
+	else:
+		row.state = {"advance_activity":"active","pause_activity":"paused","resume_activity":"active"}.get(action, row.state)
+	return {"activity_attempt" if not activity.is_empty() else "attempt":row, "pending_sync":row.get("pending_sync", false), "server_time":""}
+
+func queue_write(body: Dictionary) -> Dictionary:
+	if state.get("blocked", false):
+		return failure("session_invalid", "Pumasok muli habang online.")
+	var data := view()
+	var copy := body.duplicate(true)
+	if copy.action in ["start_activity", "start_attempt"]:
+		copy.local_id = copy.operation_id
+	if copy.action == "start_activity":
+		for lesson in data.lessons:
+			if lesson.id == copy.lesson_id:
+				for a in lesson.content.get("activities", []):
+					if a.id == copy.activity_id and a.mode == "time_attack" and offline:
+						copy.practice = true
+	var result := reduce(data, copy)
+	if result.has("error"):
+		return result
+	if offline and copy.action in ["start_attempt", "start_activity"]:
+		var record: Dictionary = result.get("activity_attempt", result.get("attempt", {}))
+		if record.id != copy.local_id and record.get("pending_sync", false):
+			return result # Resume the durable local start instead of queuing another one.
+	var next := state.duplicate(true)
+	next.queue.append({"body":copy})
+	if not commit(next):
+		return failure("offline_storage", storage_error if not storage_error.is_empty() else download_error)
+	return result
+
+func synchronize(send: Callable) -> Dictionary:
+	if syncing:
+		return failure("offline_busy", "Sandali lang, nagsi-sync pa.")
+	syncing = true
+	var result := await _synchronize(send)
+	syncing = false
+	return result
+
+func _synchronize(send: Callable) -> Dictionary:
+	var results := {}
+	while not state.queue.is_empty():
+		var queue_index := -1
+		for i in range(state.queue.size()):
+			if not state.queue[i].get("conflict", false):
+				queue_index = i
+				break
+		if queue_index < 0:
+			break
+		var entry: Dictionary = state.queue[queue_index]
+		if not entry.has("wire"):
+			var wire: Dictionary = entry.body.duplicate(true)
+			wire.erase("local_id")
+			if wire.has("attempt_id"):
+				wire.attempt_id = state.bindings.get(wire.attempt_id, wire.attempt_id)
+			var frozen := state.duplicate(true)
+			frozen.queue[queue_index].wire = wire
+			if not commit(frozen):
+				return failure("offline_storage", download_error)
+			entry = state.queue[queue_index]
+		var status_result: Dictionary = await send.call({"action":"operation_status","operation_id":entry.wire.operation_id})
+		if status_result.has("error"):
+			return status_result
+		var result: Dictionary = status_result.result if status_result.get("confirmed", false) else await send.call(entry.wire)
+		if result.has("error"):
+			if result.error.get("code") not in TRANSIENT + ["cancelled", "session_invalid", "session_expired"]:
+				var blocked := state.duplicate(true)
+				# Retain the rejected work and its dependencies, but let other lessons sync.
+				for dependent in blocked.queue:
+					if dependent.body.lesson_id == entry.body.lesson_id and (entry.body.action == "reading" or dependent.body.get("activity_id", "") == entry.body.get("activity_id", "")):
+						dependent.conflict = true
+				blocked.conflicts.append("May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server. " + str(result.error.get("message", "")))
+				if not commit(blocked):
+					return failure("offline_storage", download_error)
+				continue
+			return result
+		var next := state.duplicate(true)
+		var local_id: String = entry.body.get("local_id", "")
+		if not local_id.is_empty():
+			var record: Dictionary = result.get("activity_attempt", result.get("attempt", {}))
+			if not record.is_empty():
+				next.bindings[local_id] = record.id
+		# Keep the last confirmed snapshot current even when a later queued write fails.
+		for key in ["reading", "attempt", "activity_attempt"]:
+			if result.has(key):
+				var collection: String = {"reading":"reading","attempt":"attempts","activity_attempt":"activity_attempts"}[key]
+				var rows: Array = next.workspace.get_or_add(collection, [])
+				var found := false
+				for i in range(rows.size()):
+					if (key != "activity_attempt" and rows[i].lesson_id == entry.body.lesson_id) or (key == "activity_attempt" and rows[i].id == result[key].id):
+						rows[i] = result[key].duplicate(true)
+						found = true
+				if not found:
+					rows.append(result[key].duplicate(true))
+		results[entry.body.operation_id] = result
+		next.queue.remove_at(queue_index)
+		if not commit(next):
+			return failure("offline_storage", download_error)
+	return {"results":results}
+
+func refresh(send: Callable) -> Dictionary:
+	# Account validation happens in Backend before this method, including on reconnect.
+	var synced := await synchronize(send)
+	if synced.has("error") and synced.error.get("code") in TRANSIENT:
+		offline = true
+		return view()
+	if synced.has("error") and synced.error.get("code") in ["session_invalid", "session_expired", "cancelled"]:
+		return synced
+	var remote: Dictionary = await send.call({"action":"workspace"})
+	if remote.has("error"):
+		if remote.error.get("code") in TRANSIENT and can_restore():
+			offline = true
+			return view()
+		return remote
+	offline = false
+	online_data = remote.duplicate(true)
+	download_error = ""
+	var next := state.duplicate(true)
+	next.workspace = remote.duplicate(true)
+	for lesson in next.workspace.lessons:
+		lesson._has_games = not lesson.content.get("questions", []).is_empty() or not lesson.content.get("activities", []).is_empty()
+		lesson.content = {"title":lesson.content.title,"description":lesson.content.description,"kind":lesson.content.get("kind", "lesson"),"pages":[],"questions":[],"glossary":[],"activities":[]}
+	var allowed := {}
+	for item in remote.lessons:
+		allowed[item.id] = true
+	for id in next.downloads.keys():
+		if not allowed.has(id):
+			next.downloads.erase(id)
+	if not commit(next):
+		return remote
+	progress.emit()
+	var manifest: Dictionary = await send.call({"action":"content_manifest"})
+	if manifest.has("error"):
+		download_error = "Hindi ma-download ang mga aralin. Subukan muli habang online."
+		return remote
+	for item in manifest.publications:
+		var cached: Dictionary = state.downloads.get(item.publication_id, {})
+		if valid_download(cached) and cached.checksum == item.checksum:
+			continue
+		var loading := state.duplicate(true)
+		if not valid_download(cached):
+			loading.downloads[item.publication_id] = {"status":"downloading"}
+		if not commit(loading):
+			break
+		progress.emit()
+		var download: Dictionary = await send.call({"action":"download_content","lesson_id":item.publication_id})
+		var activated := state.duplicate(true)
+		if not download.has("error"):
+			download.status = "ready"
+			var parsed: Variant = decode(download.get("payload", ""))
+			if not valid_download(download) or download.get("checksum") != item.checksum or download.get("publication_id") != item.publication_id or int(download.get("size_bytes", -1)) != int(item.size_bytes) or int(download.get("schema_version", 0)) != int(item.schema_version) or not parsed is Dictionary or parsed.get("id") != item.publication_id or int(download.get("schema_version", 0)) not in [1, 2]:
+				download = failure("download_integrity", "Hindi kumpleto ang download. Subukan muli.")
+		if download.has("error"):
+			activated.downloads[item.publication_id] = cached if valid_download(cached) else {"status":"failed"}
+			download_error = "May hindi na-download na aralin. Subukan muli habang online."
+		else:
+			activated.downloads[item.publication_id] = download
+		if not commit(activated):
+			break
+		progress.emit()
+	var data := view()
+	# Online students may still open content whose offline download failed.
+	for i in range(data.lessons.size()):
+		if data.lessons[i].get("_unavailable", false):
+			data.lessons[i] = remote.lessons[i]
+	return data

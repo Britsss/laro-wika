@@ -1,0 +1,668 @@
+[
+  {
+    "id": "bentahan-ng-punla",
+    "content": {
+      "schema_version": 2,
+      "title": "Halina sa Bentahan ng Punla!",
+      "description": "Filipino 6 · Ikaapat na markahan, linggo 1–2. Gumawa ng maikling patalastas gamit ang iba’t ibang bahagi ng pananalita (F6WG-IVb-i-10). Pangkatin ang magkakaugnay na salita (F6PT-IVb-j-14).",
+      "pages": [
+        {
+          "text": "May nakapaskil sa silid nina Lira: “May bentahan! Punta kayo!” Gustong bumili ni Ben ng punla para sa kanilang bakuran. Saan siya pupunta? Kailan siya dapat dumating? Maging editor ni Lira. Tulungan siyang buuin ang paanyaya."
+        },
+        {
+          "text": "“Pumili ng mabangong sampaguita sa Bentahan ng Punla! Magkita tayo sa hardin ng paaralan sa Biyernes, alas-otso ng umaga. Magdala ng maliit na paso para sa iyong punla.”\n\nAng patalastas ay maikling mensaheng nagbibigay ng impormasyon at humihikayat na kumilos. Ano ang gawain? Bentahan ng Punla. Saan at kailan? Nasa ikalawang pangungusap ang lugar, araw at oras."
+        },
+        {
+          "text": "Basahin nang malakas ang “Pumili ng mabangong sampaguita.” Ang pandiwang “pumili” ay nagsasabi kung ano ang gagawin ng mambabasa. Ang pangngalang “sampaguita” ang tumutukoy sa bulaklak. Ang pang-uring “mabango” ay naglalarawan dito. Ang pang-angkop na “-ng” ang nagdurugtong sa “mabango” at “sampaguita.”\n\nKung gumamela ang itatampok mo, anong katangiang nakikita mo ang maaari mong ilarawan?"
+        },
+        {
+          "text": "Sa araw ng bentahan, may dalang rosas, sampaguita at gumamela si Lira. Inilatag ni Ben ang pala at kalaykay. Sa lilim, may puto at suman para sa mga napagod.\n\nAlin ang puwedeng ilagay sa karatulang “Mga Bulaklak”? Kabilang ang rosas, sampaguita at gumamela dahil pare-pareho silang bulaklak. Magkaugnay din ang pala at kalaykay dahil kapwa ginagamit sa paghahalaman. Pumili ng batayan ng pagpapangkat at subukin ito sa bawat salita."
+        },
+        {
+          "text": "Ikaw naman ang gagawa ng patalastas. Pumili ng tatlong magkakaugnay na bagay na maaaring itampok sa isang munting bentahan. Sa iyong kuwaderno, pangalanan ang pangkat at ipaliwanag kung bakit magkakasama ang tatlo.\n\nSumulat ng dalawang pangungusap para anyayahan ang iyong mga kaklase. Sabihin kung ano ang tampok, saan at kailan sila pupunta. Gumamit ng pandiwa at angkop na pang-uri. Basahin ang paanyaya sa isang kaklase. Alam ba niya kung ano ang gagawin at saan at kailan siya pupunta?\n\nSa pagrebisa, gamitin ang pamantayan ng unang gawaing pagkatuto: pagkamalikhain (30%), angkop na gamit ng mga bahagi ng pananalita (40%), at linaw ng mensahe (30%)."
+        }
+      ],
+      "glossary": [
+        {
+          "word": "patalastas",
+          "meaning": "Maikling mensaheng nagpapabatid o humihikayat sa mga tao."
+        },
+        {
+          "word": "punla",
+          "meaning": "Batang halaman na maaaring ilipat at alagaan."
+        },
+        {
+          "word": "batayan",
+          "meaning": "Katangian o gamit na sinusundan sa pagpapangkat."
+        }
+      ],
+      "questions": [],
+      "activities": [
+        {
+          "id": "pangkat",
+          "mode": "drag_match",
+          "title": "Ayusin ang mga karatula",
+          "instructions": "Ilagay ang bawat salita sa pangkat na babagay dito.",
+          "items": [
+            {
+              "id": "bentahan",
+              "prompt": "Saang karatula ilalagay ang bawat salita?",
+              "left": [
+                {
+                  "id": "gumamela",
+                  "text": "gumamela"
+                },
+                {
+                  "id": "suman",
+                  "text": "suman"
+                },
+                {
+                  "id": "pala",
+                  "text": "pala"
+                },
+                {
+                  "id": "rosas",
+                  "text": "rosas"
+                },
+                {
+                  "id": "kalaykay",
+                  "text": "kalaykay"
+                },
+                {
+                  "id": "puto",
+                  "text": "puto"
+                }
+              ],
+              "right": [
+                {
+                  "id": "bulaklak",
+                  "text": "Mga bulaklak"
+                },
+                {
+                  "id": "kagamitan",
+                  "text": "Mga gamit sa paghahalaman"
+                },
+                {
+                  "id": "pagkain",
+                  "text": "Mga pagkaing meryenda"
+                }
+              ],
+              "solution": {
+                "gumamela": "bulaklak",
+                "suman": "pagkain",
+                "pala": "kagamitan",
+                "rosas": "bulaklak",
+                "kalaykay": "kagamitan",
+                "puto": "pagkain"
+              },
+              "explanation": "Bulaklak ang gumamela at rosas. Ginagamit sa lupa ang pala at kalaykay. Maaaring ihain sa meryenda ang suman at puto."
+            }
+          ]
+        },
+        {
+          "id": "paanyaya",
+          "mode": "multiple_choice",
+          "title": "Linawin ang patalastas",
+          "instructions": "Basahin ang paanyaya at piliin ang salitang kailangan nito.",
+          "items": [
+            {
+              "id": "kilos",
+              "prompt": "“___ ng punla sa hardin sa Biyernes!” Aling salita ang nag-aanyaya sa mambabasa na kumilos?",
+              "choices": [
+                "Mabango",
+                "Bumili",
+                "Bulaklak"
+              ],
+              "solution": 1,
+              "explanation": "Ang “bumili” ay pandiwang nagsasabi kung ano ang maaaring gawin sa bentahan."
+            },
+            {
+              "id": "oras",
+              "prompt": "“May bentahan ng punla sa hardin ng paaralan.” Ano ang idadagdag para malaman ng mga bisita kung kailan pupunta?",
+              "choices": [
+                "Sa tabi ng silid-aklatan",
+                "Mabango ang mga bulaklak",
+                "Sa Biyernes, alas-otso ng umaga"
+              ],
+              "solution": 2,
+              "explanation": "Tiyak ang araw at oras sa “Sa Biyernes, alas-otso ng umaga.” Nabanggit na sa paanyaya ang lugar at gawain."
+            }
+          ]
+        },
+        {
+          "id": "buoin",
+          "mode": "typing",
+          "title": "Buuin ang paanyaya",
+          "instructions": "Piliin ang mga parirala para makabuo ng paanyaya. Ihambing ang iyong pangungusap sa halimbawa.",
+          "items": [
+            {
+              "id": "paanyaya",
+              "prompt": "Anyayahan ang mamimili. Ano ang mabibili, at saan?",
+              "tokens": [
+                {
+                  "id": "t0",
+                  "text": "Bumili"
+                },
+                {
+                  "id": "t1",
+                  "text": "ng mabangong sampaguita"
+                },
+                {
+                  "id": "t2",
+                  "text": "sa hardin ng paaralan!"
+                }
+              ],
+              "solution": [
+                "t0",
+                "t1",
+                "t2"
+              ],
+              "example": "Bumili ng mabangong sampaguita sa hardin ng paaralan!",
+              "explanation": "Nag-aanyaya ang “Bumili.” Inilalarawan ng “mabango” ang sampaguita, at tinutukoy ng huling parirala ang lugar."
+            },
+            {
+              "id": "dalhin",
+              "prompt": "Ipaalala sa mga bisita kung ano ang dadalhin at kailan.",
+              "tokens": [
+                {
+                  "id": "t0",
+                  "text": "Magdala"
+                },
+                {
+                  "id": "t1",
+                  "text": "ng maliit na paso"
+                },
+                {
+                  "id": "t2",
+                  "text": "sa Biyernes"
+                },
+                {
+                  "id": "t3",
+                  "text": "nang alas-otso ng umaga."
+                }
+              ],
+              "solution": [
+                "t0",
+                "t1",
+                "t2",
+                "t3"
+              ],
+              "example": "Magdala ng maliit na paso sa Biyernes nang alas-otso ng umaga.",
+              "explanation": "Alam ng bisita ang dadalhin dahil sa “maliit na paso.” Malinaw kung kailan siya darating dahil binanggit ang araw at oras."
+            }
+          ]
+        },
+        {
+          "id": "kapangkat",
+          "mode": "matching",
+          "title": "Hanapin ang kapangkat",
+          "instructions": "Itambal ang bawat salita sa kapangkat nito. Isipin kung ano ang pagkakatulad ng dalawang bagay.",
+          "items": [
+            {
+              "id": "tambalan",
+              "prompt": "Alin ang kapwa bulaklak, kagamitang panghardin, o kakanin?",
+              "left": [
+                {
+                  "id": "rosas",
+                  "text": "rosas"
+                },
+                {
+                  "id": "pala",
+                  "text": "pala"
+                },
+                {
+                  "id": "suman",
+                  "text": "suman"
+                }
+              ],
+              "right": [
+                {
+                  "id": "puto",
+                  "text": "puto"
+                },
+                {
+                  "id": "kalaykay",
+                  "text": "kalaykay"
+                },
+                {
+                  "id": "gumamela",
+                  "text": "gumamela"
+                }
+              ],
+              "solution": {
+                "rosas": "gumamela",
+                "pala": "kalaykay",
+                "suman": "puto"
+              },
+              "rationales": {
+                "rosas": "Kapwa bulaklak ang rosas at gumamela.",
+                "pala": "Parehong ginagamit sa paghahanda ng lupa ang pala at kalaykay.",
+                "suman": "Kapwa kakanin ang suman at puto."
+              },
+              "explanation": "Tingnan ang uri o gamit ng bawat bagay para makita ang ugnayan."
+            }
+          ]
+        },
+        {
+          "id": "editor",
+          "mode": "story",
+          "title": "Ikaw ang editor ni Lira",
+          "instructions": "Basahin ang nangyari sa bentahan. Piliin ang pagbabagong makatutulong sa mga bibili.",
+          "items": [
+            {
+              "id": "ulan",
+              "passage": "Umulan bago magbukas ang bentahan. Inilipat ni Lira ang mga punla mula sa hardin papunta sa silid-aklatan. Tuloy ang bentahan sa Biyernes, alas-otso ng umaga.",
+              "prompt": "Aling paunawa ang dapat ipaskil ni Lira sa pintuan ng hardin?",
+              "choices": [
+                "Sa susunod na Biyernes na ang bentahan ng punla.",
+                "Dito sa hardin ang bentahan ng punla ngayong umaga.",
+                "Sa silid-aklatan na ang bentahan ng punla ngayong Biyernes, alas-otso ng umaga."
+              ],
+              "solution": 2,
+              "explanation": "Lugar lang ang nagbago. Itinuturo ng paunawa ang mga bibili sa silid-aklatan at binabanggit ang tamang araw at oras."
+            },
+            {
+              "id": "karatula",
+              "passage": "Sa unang mesa ay may puto at suman. Sa ikalawa ay may sampaguita at gumamela. Parehong “Paninda” ang nakasulat sa mga karatula. Naghahanap si Ben ng meryenda.",
+              "prompt": "Aling mga karatula ang makatutulong kay Ben na mahanap ang meryenda?",
+              "choices": [
+                "Una — Mga Kakanin. Ikalawa — Mga Bulaklak.",
+                "Una — Mga Bulaklak. Ikalawa — Mga Kakanin.",
+                "Una — Bilihan. Ikalawa — Bentahan."
+              ],
+              "solution": 0,
+              "explanation": "Pinapangalanan ng “Mga Kakanin” ang pangkat ng puto at suman. Makikita agad ni Ben kung saang mesa may meryenda."
+            }
+          ]
+        },
+        {
+          "id": "tinig-sa-bentahan",
+          "mode": "typed_answer",
+          "title": "Tinig sa Bentahan",
+          "instructions": "Sagutin ang apat na tanong tungkol sa patalastas at mga salitang magkakaugnay. Pindutin ang “Sabihin ang sagot” kung may mikroponong magagamit, o i-type ang sagot. Suriin ang lumabas na salita bago pindutin ang “Sagot ko na.”",
+          "items": [
+            {
+              "id": "kilos",
+              "prompt": "Sa patalastas na “Pumili ng mabangong sampaguita,” aling salita ang nag-aanyaya sa mamimili na kumilos?",
+              "hint": "Sabihin ang pandiwa sa paanyaya.",
+              "accepted": [
+                "pumili"
+              ],
+              "explanation": "Ang “pumili” ay pandiwa. Sinasabi nito kung ano ang gagawin ng mamimili."
+            },
+            {
+              "id": "lugar",
+              "prompt": "Ito ang paanyaya: “Pumunta sa hardin sa Biyernes.” Kapag may nagtanong ng “Saan?”, ano ang isasagot mo?",
+              "hint": "Banggitin ang lugar sa paanyaya.",
+              "accepted": [
+                "sa hardin",
+                "hardin"
+              ],
+              "explanation": "Tinutukoy ng “sa hardin” ang lugar ng bentahan. Sinasabi naman ng “sa Biyernes” kung kailan ito gaganapin."
+            },
+            {
+              "id": "bulaklak",
+              "prompt": "May rosas, sampaguita at gumamela sa mesa ni Lira. Ano ang isang tiyak na tawag sa pangkat na ito?",
+              "hint": "Anong uri ng halaman ang rosas, sampaguita at gumamela?",
+              "accepted": [
+                "bulaklak",
+                "mga bulaklak",
+                "halamang namumulaklak",
+                "mga halamang namumulaklak"
+              ],
+              "explanation": "Magkakapangkat ang rosas, sampaguita at gumamela dahil pawang mga bulaklak ang mga ito."
+            },
+            {
+              "id": "kapangkat",
+              "prompt": "May pala, kalaykay at puto sa mesa. Alin sa dalawa ang kapangkat ng pala kung gamit sa paghahalaman ang batayan: kalaykay o puto?",
+              "hint": "Pumili ng isang salita mula sa dalawang pagpipilian.",
+              "accepted": [
+                "kalaykay",
+                "ang kalaykay"
+              ],
+              "explanation": "Parehong ginagamit sa paghahanda ng lupa ang pala at kalaykay. Meryenda ang puto."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "payong-ni-nena",
+    "content": {
+      "schema_version": 2,
+      "title": "Nawawala ang Payong ni Nena",
+      "description": "Sumulat ng patalastas na may tiyak na paglalarawan at malinaw na panawagan.",
+      "pages": [
+        {
+          "text": "Pagkatapos ng ensayo, naiwan ni Nena ang kaniyang payong sa silid-musikahan. Itim ang payong ng maraming kaklase. Paano niya matutulungan ang nakakita na makilala ang sa kaniya?"
+        },
+        {
+          "text": "Isinulat niya sa paskilan: “Nawawala ang itim na payong na may dilaw na bituin sa hawakan. Naiwan ito sa silid-musikahan noong Lunes. Kung nakita mo ito, pakibigay sa guro sa silid ng Baitang Anim.”\n\nAng “itim” at “dilaw” ay mga pang-uri. Ang bituin sa hawakan ang detalyeng nagpapaiba sa payong. Ang “pakibigay” ay nagsasabi kung ano ang gagawin ng nakakita."
+        },
+        {
+          "text": "Subukan mo naman. Isipin mong nawawala ang iyong lalagyan ng lapis. Sumulat ng maikling patalastas sa kuwaderno. Ilarawan ang isang palatandaang makatutulong sa paghahanap at sabihin kung saan ito ibabalik."
+        }
+      ],
+      "questions": [],
+      "glossary": [],
+      "activities": [
+        {
+          "id": "palatandaan",
+          "mode": "multiple_choice",
+          "title": "Kilalanin ang payong",
+          "instructions": "Piliin ang detalyeng kailangan ng nakakita.",
+          "items": [
+            {
+              "id": "marka",
+              "prompt": "May tatlong itim na payong. Alin ang natatanging palatandaan ng kay Nena?",
+              "choices": [
+                "Ginagamit kapag umuulan",
+                "May dilaw na bituin sa hawakan",
+                "May hawakan"
+              ],
+              "solution": 1,
+              "explanation": "Ang dilaw na bituin ang makikita sa mismong payong ni Nena."
+            },
+            {
+              "id": "balik",
+              "prompt": "Aling pangungusap ang nagsasabi kung paano ibabalik ang payong?",
+              "choices": [
+                "Itim ang tela nito.",
+                "Naiwan ito noong Lunes.",
+                "Pakibigay ito sa guro sa silid ng Baitang Anim."
+              ],
+              "solution": 2,
+              "explanation": "Malinaw kung kanino at saan dadalhin ang payong."
+            }
+          ]
+        },
+        {
+          "id": "tukoy",
+          "mode": "typed_answer",
+          "title": "Hanapin ang pang-uri",
+          "instructions": "I-type ang isang salita mula sa parirala.",
+          "items": [
+            {
+              "id": "kulay",
+              "prompt": "Sa “dilaw na bituin,” aling salita ang naglalarawan sa bituin?",
+              "hint": "Hanapin ang kulay.",
+              "accepted": [
+                "dilaw"
+              ],
+              "explanation": "Inilalarawan ng “dilaw” ang kulay ng bituin."
+            },
+            {
+              "id": "payong",
+              "prompt": "Sa “itim na payong,” aling salita ang pangngalan?",
+              "hint": "Hanapin ang bagay na inilalarawan.",
+              "accepted": [
+                "payong"
+              ],
+              "explanation": "Ang “payong” ang pangalan ng bagay. Ang “itim” ang pang-uri."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "kahon-ni-ambo",
+    "content": {
+      "schema_version": 2,
+      "title": "Ang mga Kahon ni Ambo",
+      "description": "Pangkatin ang mga salita ayon sa gamit at ipaliwanag ang batayan ng bawat pangkat.",
+      "pages": [
+        {
+          "text": "Bago ang palihan, inilabas ni Ambo ang gunting, lapis, krayola, pandikit, teyp at kutsilyong panggupit ng guro. Pare-pareho silang gamit sa paggawa ng poster. May tatlong kahon si Ambo. Paano pa niya mapapangkat ang mga gamit?"
+        },
+        {
+          "text": "Pinili niyang batayan ang gamit sa gawain. Ang gunting at kutsilyong panggupit ay para sa pagputol. Ang lapis at krayola ay nag-iiwan ng marka sa papel. Ang pandikit at teyp ay ginagamit sa pagkakabit. Kahit magkaiba ang hitsura ng dalawang bagay, puwede silang mapabilang sa iisang pangkat."
+        },
+        {
+          "text": "May dumating na pentel pen. Saang kahon ito ilalagay? Subuking tapusin ang paliwanag: “Kasama ito ng ___ dahil ___.” Pumili ngayon ng apat na gamit sa iyong bag. Bumuo ng dalawang pangkat at pangalanan ang batayan ng bawat isa."
+        }
+      ],
+      "questions": [],
+      "glossary": [],
+      "activities": [
+        {
+          "id": "kahon",
+          "mode": "drag_match",
+          "title": "Ilagay sa tamang kahon",
+          "instructions": "Pangkatin ayon sa gamit sa paggawa ng poster.",
+          "items": [
+            {
+              "id": "poster",
+              "prompt": "Saan ginagamit ang bawat bagay?",
+              "left": [
+                {
+                  "id": "gunting",
+                  "text": "Gunting"
+                },
+                {
+                  "id": "lapis",
+                  "text": "Lapis"
+                },
+                {
+                  "id": "pandikit",
+                  "text": "Pandikit"
+                },
+                {
+                  "id": "krayola",
+                  "text": "Krayola"
+                },
+                {
+                  "id": "teyp",
+                  "text": "Teyp"
+                },
+                {
+                  "id": "kutsilyo",
+                  "text": "Kutsilyong panggupit"
+                }
+              ],
+              "right": [
+                {
+                  "id": "putol",
+                  "text": "Pagputol"
+                },
+                {
+                  "id": "guhit",
+                  "text": "Pagguhit"
+                },
+                {
+                  "id": "kabit",
+                  "text": "Pagkakabit"
+                }
+              ],
+              "solution": {
+                "gunting": "putol",
+                "lapis": "guhit",
+                "pandikit": "kabit",
+                "krayola": "guhit",
+                "teyp": "kabit",
+                "kutsilyo": "putol"
+              },
+              "explanation": "Gunting at kutsilyo ang pamputol, lapis at krayola ang pangguhit, at pandikit at teyp ang pangkabit."
+            }
+          ]
+        },
+        {
+          "id": "batayan",
+          "mode": "multiple_choice",
+          "title": "Ipaliwanag ang pangkat",
+          "instructions": "Piliin ang dahilan ng pagpapangkat.",
+          "items": [
+            {
+              "id": "pen",
+              "prompt": "Bakit kasama ng krayola ang pentel pen?",
+              "choices": [
+                "Pareho silang pangguhit.",
+                "Pareho silang pangkabit.",
+                "Pareho silang pamputol."
+              ],
+              "solution": 0,
+              "explanation": "Kapwa nag-iiwan ng marka sa papel ang krayola at pentel pen."
+            },
+            {
+              "id": "lipat",
+              "prompt": "Gustong ipangkat ni Ambo ang pulang lapis at pulang gunting. Ano ang bago niyang batayan?",
+              "choices": [
+                "Gamit",
+                "Kulay",
+                "Haba"
+              ],
+              "solution": 1,
+              "explanation": "Magkaiba ang gamit ngunit pareho ang kulay. Nagbago ang pangkat nang palitan ang batayan."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "palitan-ng-aklat",
+    "content": {
+      "schema_version": 2,
+      "title": "Palitan ng Aklat sa Sabado",
+      "description": "Gamitin ang magkakaugnay na salita upang makabuo ng tiyak na paanyaya.",
+      "pages": [
+        {
+          "text": "“Magdala ng gamit!” ang unang isinulat ni Aya para sa palitan ng aklat. Nagtanong si Dino kung puwedeng laruan. Tiningnan ni Aya ang tatlong halimbawa sa mesa: aklat ng alamat, aklat ng tula at aklat ng bugtong. Anong salita ang makapaglilinaw sa kaniyang paanyaya?"
+        },
+        {
+          "text": "“Magdala ng aklat ng alamat, tula o bugtong. Makipagpalitan sa aklatan sa Sabado, alas-diyes ng umaga!”\n\nIisang pangkat ang tatlong halimbawa: mga aklat na maaaring ipagpalit. Ipinakikita ng “o” na maaaring pumili. Sinasabi ng “makipagpalitan” ang layunin ng pagtitipon."
+        },
+        {
+          "text": "Sa kuwaderno, gumawa ng paanyaya para sa palitan ng laruan o palitan ng komiks. Magbigay ng dalawang halimbawang kabilang sa napili mong pangkat. Ipabasa sa kaklase: alam ba niya ang dadalhin, lugar at oras?"
+        }
+      ],
+      "questions": [],
+      "glossary": [],
+      "activities": [
+        {
+          "id": "ugnayan",
+          "mode": "matching",
+          "title": "Itambal ang babasahin",
+          "instructions": "Itambal ang laman ng aklat sa uri nito.",
+          "items": [
+            {
+              "id": "anyo",
+              "prompt": "Aling aklat ang hahanapin ng mambabasa?",
+              "left": [
+                {
+                  "id": "pinagmulan",
+                  "text": "Kuwento ng pinagmulan ng isang lugar"
+                },
+                {
+                  "id": "taludtod",
+                  "text": "Mga saknong at taludtod"
+                },
+                {
+                  "id": "hulaan",
+                  "text": "Mga palaisipang pahuhulaan"
+                }
+              ],
+              "right": [
+                {
+                  "id": "bugtong",
+                  "text": "Aklat ng bugtong"
+                },
+                {
+                  "id": "alamat",
+                  "text": "Aklat ng alamat"
+                },
+                {
+                  "id": "tula",
+                  "text": "Aklat ng tula"
+                }
+              ],
+              "solution": {
+                "pinagmulan": "alamat",
+                "taludtod": "tula",
+                "hulaan": "bugtong"
+              },
+              "explanation": "Isinasalaysay ng alamat ang pinagmulan, gumagamit ng taludtod ang tula, at nagpapahula ang bugtong."
+            }
+          ]
+        },
+        {
+          "id": "buuin",
+          "mode": "typing",
+          "title": "Buuin ang patalastas",
+          "instructions": "Ayusin ang mga parirala. Basahin ang paanyaya at ihambing ito sa halimbawa.",
+          "items": [
+            {
+              "id": "palitan",
+              "prompt": "Anyayahan ang kaklase sa palitan ng aklat. Isama ang lugar at oras.",
+              "tokens": [
+                {
+                  "id": "kilos",
+                  "text": "Makipagpalitan"
+                },
+                {
+                  "id": "bagay",
+                  "text": "ng aklat"
+                },
+                {
+                  "id": "lugar",
+                  "text": "sa aklatan"
+                },
+                {
+                  "id": "araw",
+                  "text": "sa Sabado,"
+                },
+                {
+                  "id": "oras",
+                  "text": "alas-diyes ng umaga!"
+                }
+              ],
+              "solution": [
+                "kilos",
+                "bagay",
+                "lugar",
+                "araw",
+                "oras"
+              ],
+              "example": "Makipagpalitan ng aklat sa aklatan sa Sabado, alas-diyes ng umaga!",
+              "explanation": "Tiyak ang paanyaya kapag alam ng mambabasa ang gagawin, lugar at oras."
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "id": "tinig-ni-nena",
+    "content": {
+      "schema_version": 2,
+      "title": "Tinig ni Nena: Hanapin ang Payong",
+      "description": "Filipino 6 · Tukuyin ang natatanging palatandaan sa patalastas. Sabihin o i-type ang isang maikling sagot.",
+      "pages": [
+        {"text": "Pagkatapos ng ensayo, naiwan ni Nena ang kaniyang payong sa silid-musikahan. Maraming kaklase ang may itim na payong. Kailangan niyang banggitin ang palatandaang makatutulong sa nakakita na makilala ang sa kaniya."},
+        {"text": "Isinulat ni Nena: “Nawawala ang itim na payong na may dilaw na bituin sa hawakan. Naiwan ito sa silid-musikahan noong Lunes. Kung nakita mo ito, pakibigay sa guro sa silid ng Baitang Anim.” Ang dilaw na bituin ang natatanging palatandaan. Basahin ang tanong at sabihin o i-type ang sagot."}
+      ],
+      "glossary": [
+        {"word": "palatandaan", "meaning": "Detalyeng tumutulong upang makilala ang isang bagay."}
+      ],
+      "questions": [],
+      "activities": [
+        {
+          "id": "sabihin-ang-palatandaan",
+          "mode": "typed_answer",
+          "title": "Sabihin ang Palatandaan",
+          "instructions": "Sabihin o i-type ang isang sagot. Kung gagamit ng mikropono, suriin ang nakilalang salita bago pindutin ang “Sagot ko na.”",
+          "items": [
+            {
+              "id": "bituin-sa-hawakan",
+              "prompt": "Ano ang natatanging palatandaan ng payong ni Nena?",
+              "hint": "Banggitin ang nasa hawakan ng payong.",
+              "accepted": ["dilaw na bituin", "may dilaw na bituin sa hawakan", "dilaw na bituin sa hawakan"],
+              "explanation": "Ang dilaw na bituin sa hawakan ang nagpapaiba sa payong ni Nena sa ibang itim na payong."
+            }
+          ]
+        }
+      ]
+    }
+  }
+]

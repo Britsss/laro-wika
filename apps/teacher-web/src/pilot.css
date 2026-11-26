@@ -1,0 +1,40 @@
+@font-face{font-family:Fredoka;src:url('/brand/Fredoka.ttf') format('truetype');font-weight:300 700;font-display:swap}
+:root{--green:#634098;--muted:#74667d;--line:#e2d7ee}
+body{background:#f8f3eb;color:#40334e}
+.workspace{min-height:100vh;background:linear-gradient(120deg,#fbf6edec,#f5edf5ed),url('/brand/courtyard.webp') center/cover fixed}
+.sidebar{background:#eee5f7;border-right:1px solid #dfd0ec;color:#50376e}
+.brand{color:#55317f;font-family:Fredoka,sans-serif;font-weight:600;gap:9px}
+.brand-logo{width:52px;height:52px;object-fit:contain;flex:none}
+.brand small{font-family:'Segoe UI',sans-serif;letter-spacing:1.4px;color:#816499;font-size:9px}
+.nav-label,.eyebrow{color:#80609a}
+.nav-item.selected{background:#dac6ef;color:#573284;border:1px solid #c4a5e0;border-radius:14px}
+.sidebar-note{background:#fffaf0;border:1px solid #e5d6bc;border-radius:18px;color:#796449;padding:18px 14px}
+.small-label,.sidebar-note .small-label{color:inherit}
+.teacher-chip{background:#ffffff80;border:1px solid #dfcfea;border-radius:16px;padding:12px}
+.avatar{background:#bce29a;color:#365e35}
+.topbar{border-bottom-color:#dfd1e7;color:#7f6c8b}
+h1,h2,h3,.big-count,.login h2{font-family:Fredoka,'Segoe UI',sans-serif;letter-spacing:0;font-weight:500;color:#543575}
+h1{font-size:44px}.paper{border-color:#e3d7e9;background:#fffcf6;box-shadow:0 5px 0 #e5d8c754,0 12px 30px #57367e08;border-radius:23px}
+button.primary,button.secondary{min-height:46px;border-radius:13px;gap:12px}
+button.primary{background:#7950ad;border-color:#6c429e;box-shadow:0 3px 0 #513178}
+button.primary:hover:not(:disabled){background:#684098}
+button.secondary{background:#eaf4dd;border-color:#bad59f;color:#466b36;box-shadow:0 2px 0 #cfdfbc}
+.text-button{color:#694295;min-height:44px}
+input,select{border-color:#d9cce3;border-radius:12px;min-height:46px;color:#493652;background:#fffefb}
+input:focus-visible,select:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #c4882f;outline-offset:3px}
+.step{background:#e5d7f4;color:#674291;border:1px solid #d0b9e7}
+.template-links a{color:#68428e;min-height:32px;display:inline-flex;align-items:center}
+.upload{background:#f0e9fa;border-color:#b394d0;border-radius:19px}.upload-icon{color:#8159a6}.upload>span:last-of-type{color:#766283}
+.summary{background:#7751a0;border:1px solid #65428b;box-shadow:0 5px 0 #d6c3e5;border-radius:23px;color:#f6e9ff}
+.summary .big-count{color:white}.summary .big-count span,.summary p,.summary .small-label{color:#f4e8ff}.summary-rule{background:#ffffff30}
+.phase-badge{background:#e9f2da;color:#50713b;border-color:#c9ddab}
+th{background:#f1eaf7;color:#806194}.status{background:#e8f2db;color:#466b36}.status.pending{background:#fff0cf;color:#856019}
+.welcome-logo{display:block;width:150px;height:135px;object-fit:contain;margin:0 0 22px}
+.welcome-copy .eyebrow{display:block}.login-layout{gap:48px;max-width:1000px}.login-layout h1{font-size:55px;line-height:1.06;margin:14px 0 20px}
+.login{padding:36px;border-top:6px solid #b7d99a}.login h2{font-size:34px}.lede{color:#796783}.login-detail{color:#7d6d86}.login-detail strong{color:#68428e}
+.login-detail>span{background:#e8f2d9;border-color:#c9ddae;color:#577941}.login .account-help{margin:23px 0 0;line-height:1.8;font-size:12px}
+.working{background:#67418e}.message{background:#fff7e5;color:#77572d}.credential-panel{background:#fff6dc;border-color:#e6c98a}.credential-panel h2{color:#75592c}
+footer{color:#907e99}.notice{line-height:1.7}
+@media(max-width:1150px){.brand-logo{width:38px;height:45px}.login-layout{gap:28px}}
+@media(max-width:900px){.brand-logo{width:44px;height:44px}.welcome-logo{width:108px;height:90px;margin-bottom:14px}.login-layout{padding-top:24px;gap:22px}.login-layout h1{font-size:42px}.login-layout .lede{font-size:13px}.login{padding:27px}}
+@media(max-width:540px){.welcome-copy .welcome-logo{width:90px;height:76px}.login-layout h1{font-size:37px}.login-layout{padding:24px 0 8px}.paper{border-radius:19px}.login h2{font-size:30px}.login{padding:23px}.topbar{font-size:11px}.new-class .secondary{gap:5px}}

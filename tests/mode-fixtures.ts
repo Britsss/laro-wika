@@ -1,0 +1,42 @@
+import { validateLesson, type LessonContent } from '../supabase/functions/_shared/learning-contracts.ts';
+import type { Activity, ActivityMode } from '../supabase/functions/_shared/activities.ts';
+
+export type StarterLesson = { id:string; grade:6; quarter:number; status:'awaiting_teacher_review'|'approved'; competency:string; curriculum_source:string; curriculum_alignment:{edition:string;page:string;competency:string;quarter_verified:boolean}|null; reviewer:string|null; reviewed_at:string|null; license:string; content:LessonContent };
+const source='https://sites.google.com/deped.gov.ph/deped-lrportal/revised-k-10-lms';
+// Draft map is recorded before the original passages below. No invented competency codes.
+export const COMPETENCY_MAP = [
+  {title:'Mga pahiwatig sa pamayanan',quarter:1,skill:'Pagbibigay-kahulugan sa salita gamit ang konteksto',mode:'multiple_choice'},
+  {title:'Literal at matalinghagang pahayag',quarter:1,skill:'Pagkilala sa literal at matalinghagang kahulugan',mode:'matching'},
+  {title:'Katotohanan at opinyon sa balita',quarter:2,skill:'Pagkilala sa katotohanan at opinyon sa tekstong impormatibo',mode:'drag_match'},
+  {title:'Talasalitaan sa pangangalaga ng tubig',quarter:2,skill:'Pagpapalawak ng talasalitaan at paggamit sa pangungusap',mode:'flashcard'},
+  {title:'Ang pasiya ng lupon',quarter:3,skill:'Paghihinuha mula sa kilos, dahilan at pangyayari',mode:'story'},
+  {title:'Mga pang-ugnay sa paliwanag',quarter:3,skill:'Pag-unawa sa ugnayang sanhi at bunga',mode:'time_attack'},
+  {title:'Malinaw na panukala',quarter:4,skill:'Pagbuo ng malinaw at magkakaugnay na pangungusap',mode:'typing'},
+  {title:'Salitang angkop sa pananaliksik',quarter:4,skill:'Paggamit ng angkop na talasalitaan sa tekstong impormatibo',mode:'typed_answer'},
+] as const;
+const passages=[
+  'Naging masinop ang pangkat ni Lira sa paghahanda ng talaan. Inihanay nila ang mga ulat ayon sa petsa at ibinalik ang bawat kagamitan sa lalagyan nito. Dahil dito, madaling natagpuan ng lahat ang kailangan sa pagpupulong. Ipinaliwanag ni Lira na ang maayos na tala ay tumutulong upang maging malinaw ang pagpapasiya ng pamayanan.',
+  'Sinabi ni Mang Nestor na bukas-palad ang mga kabataang naglaan ng oras sa pag-aayos ng munting aklatan. Walang hinihinging kapalit ang kanilang pagtulong. Samantala, literal na bukas ang pinto ng silid upang makapasok ang mga mambabasa. Napansin ni Aya na nagbabago ang kahulugan ng pahayag ayon sa pagkakagamit nito.',
+  'Ayon sa talaan ng aklatan, tatlumpung aklat ang nahiram noong Lunes. Inilagay ng tagapangasiwa ang bilang sa pisara upang masuri ng mga mag-aaral. Para kay Miko, pinakamaganda ang mga kuwentong may paglalakbay. Iminungkahi niyang ilagay ang mga iyon malapit sa pasukan. Pinaghiwalay ng klase ang mga pahayag na mapatutunayan sa talaan at ang mga personal na pananaw.',
+  'Nagsagawa ng pagsisiyasat ang klase tungkol sa paggamit ng tubig. Sinuri nila ang gripo at itinala ang napansing tagas. Ang bawat mungkahi ay binigyan ng paliwanag bago isinama sa panukala. Pinili nilang unahin ang pagkukumpuni sa sirang gripo dahil patuloy itong nag-aaksaya ng tubig. Napagkasunduan nilang balikan ang talaan pagkaraan ng isang linggo.',
+  'May dalawang mungkahi ang lupon: bumili ng bagong palamuti o kumpunihin ang bubong ng silid-basa. Ipinakita ni Nena ang tala ng mga aklat na nabasa ng ulan. Nakinig ang lupon sa lahat ng paliwanag bago bumoto. Pinili nilang unahin ang bubong upang mapangalagaan ang mga aklat. Nagpasalamat si Nena kahit hindi siya ang napiling mamuno sa pagkukumpuni.',
+  'Dahil malakas ang ulan, ipinagpaliban ng pangkat ang pagtatanim sa labas. Inihanda muna nila ang mga punla sa silid upang hindi masayang ang oras. Nang luminaw ang panahon, nagtulungan silang ilipat ang mga ito sa hardin. Gumawa sila ng talaan upang malaman kung kailan dapat diligan ang bawat halaman. Sa gayon, naging tuloy-tuloy ang kanilang pangangalaga.',
+  'Nais ng klase na magkaroon ng tahimik na sulok para sa pagbabasa. Sa kanilang panukala, inilagay muna nila ang layunin bago ang mga hakbang. Ipinaliwanag nila kung sino ang gagawa, anong kagamitan ang kailangan, at kailan sisimulan ang gawain. Sinuri nilang muli ang bawat pangungusap upang maging malinaw ang ugnayan ng mga ideya. Ibinahagi nila ang panukala para sa mungkahi ng iba.',
+  'Sa pagsulat ng ulat, pinag-iba ni Tomas ang obserbasyon at hinuha. Ang obserbasyon ay nakabatay sa tuwirang napansin o nasukat. Ang hinuha ay paliwanag na binubuo mula sa mga palatandaan at maaari pang suriin. Itinala rin niya ang sanggunian ng impormasyong ginamit upang mabalikan ito ng mambabasa. Iniwasan niyang ilahad bilang tiyak ang isang paliwanag na kulang pa sa ebidensiya.',
+];
+const choice=(prompt:string,choices:string[],solution:number,explanation:string)=>({id:'item-1',prompt,choices,solution,explanation});
+function activity(n:number):Activity {
+ const m=COMPETENCY_MAP[n]; let item:any;
+ switch(m.mode as ActivityMode) {
+  case 'multiple_choice':item=choice('Ano ang ibig sabihin ng masinop sa talata?',['Maingat at maayos','Mabilis magalit','Mahilig maglakbay'],0,'Inihanay ang mga ulat at ibinalik ang kagamitan sa tamang lalagyan. Mga pahiwatig ito ng pagiging maingat at maayos.');break;
+  case 'matching':item={id:'item-1',prompt:'Itambal ang pahayag sa kahulugan nito.',left:[{id:'l1',text:'Bukas-palad'},{id:'l2',text:'Bukas ang pinto'}],right:[{id:'r1',text:'Handang tumulong nang walang kapalit'},{id:'r2',text:'Hindi nakasara ang daanan'}],solution:{l1:'r1',l2:'r2'},explanation:'Matalinghaga ang bukas-palad; literal ang bukas na pinto sa talata.'};break;
+  case 'drag_match':item={id:'item-1',prompt:'Ihiwalay ang napapatunayang pahayag sa personal na pananaw.',left:[{id:'l1',text:'Tatlumpung aklat ang nahiram ayon sa talaan.'},{id:'l2',text:'Pinakamaganda ang mga kuwentong may paglalakbay.'},{id:'l3',text:'Inilagay ang bilang sa pisara.'}],right:[{id:'r1',text:'Katotohanan'},{id:'r2',text:'Opinyon'}],solution:{l1:'r1',l2:'r2',l3:'r1'},explanation:'May tala o tuwirang pangyayaring masusuri para sa katotohanan. Personal na pagpapahalaga ang pinakamaganda.'};break;
+  case 'flashcard':item={id:'item-1',prompt:'Panukala',meaning:'Inihahaing plano o mungkahi para mapag-usapan at mapagpasiyahan.',example:'Isinama ng klase ang pagkukumpuni ng gripo sa kanilang panukala.',explanation:'Alalahanin ang kahulugan, saka ihambing sa paliwanag. Sariling pagtantya ito at walang marka.'};break;
+  case 'story':item={...choice('Bakit inuna ng lupon ang bubong?',['Upang mapangalagaan ang mga aklat','Upang manalo si Nena','Upang dumami ang palamuti'],0,'Ipinakita ang tala ng mga aklat na nabasa ng ulan. Ang pagkukumpuni sa bubong ang tumutugon sa suliraning iyon.'),passage:passages[n]};break;
+  case 'time_attack':item=choice('Aling pang-ugnay ang nagpapakilala ng dahilan sa unang pangungusap?',['Dahil','Nang','Upang'],0,'Ang dahil ay nag-uugnay sa malakas na ulan at sa pagpapaliban ng pagtatanim.');break;
+  case 'typing':item={id:'item-1',prompt:'Bumuo ng malinaw na pangungusap mula sa mga salita.',tokens:[{id:'t1',text:'Inilahad'},{id:'t2',text:'ng klase'},{id:'t3',text:'ang layunin'},{id:'t4',text:'ng panukala.'}],solution:['t1','t2','t3','t4'],example:'Inilahad ng klase ang layunin ng panukala.',explanation:'Ipinapakita ng halimbawa kung sino ang gumawa at ano ang inilahad. Pagsasanay ito; maaaring may iba pang makabuluhang ayos.'};break;
+  case 'typed_answer':item={id:'item-1',prompt:'Anong salita sa talata ang tumutukoy sa paliwanag na binubuo mula sa mga palatandaan?',hint:'Ihambing ito sa tuwirang obserbasyon.',accepted:['hinuha'],explanation:'Ang hinuha ay paliwanag mula sa mga palatandaan na maaari pang suriin; hindi ito kapareho ng tuwirang obserbasyon.'};break;
+ }
+ return {id:'activity-'+(n+1),mode:m.mode,title:m.title,instructions:m.mode==='flashcard'?'Alalahanin muna, buksan ang paliwanag, saka piliin kung naaalala o babalikan.':'Basahin ang panuto. Maaari pang baguhin ang sagot bago kumpirmahin. Basahin ang paliwanag pagkatapos.',items:[item]};
+}
+export const MODE_FIXTURES: StarterLesson[]=COMPETENCY_MAP.map((m,n)=>({id:'fil6-'+(n+1),grade:6,quarter:m.quarter,status:'awaiting_teacher_review',competency:m.skill,curriculum_source:source,curriculum_alignment:null,reviewer:null,reviewed_at:null,license:'Original project-authored draft; no third-party passages copied.',content:validateLesson({title:m.title,description:m.skill,pages:[{text:passages[n]}],glossary:[],questions:[],schema_version:2,activities:[activity(n)]},true)}));

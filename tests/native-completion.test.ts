@@ -1,0 +1,84 @@
+import { before, after, test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createFixture, classId } from './support.ts';
+import { accountAction, studentAction } from '../supabase/functions/_shared/service.ts';
+import { learningAction } from '../supabase/functions/_shared/learning.ts';
+import { validateLesson } from '../supabase/functions/_shared/learning-contracts.ts';
+import { MODE_FIXTURES } from '../tests/mode-fixtures.ts';
+let f: Awaited<ReturnType<typeof createFixture>>, token = '', studentId = '';
+const account = (t: string, b: any) => accountAction(f.services, t, b);
+const learning = (t: string, b: any) => learningAction(f.services, t, { class_id: classId, ...b });
+before(async () => {
+  f = await createFixture();
+  const id = crypto.randomUUID();
+  await account(f.teacherToken, { action: 'prepare_roster', operation_id: id, class_id: classId,
+    rows: [{ username: 'native.student', first_name: 'Fictional', last_name: 'Learner' }] });
+  await account(f.teacherToken, { action: 'process_roster', operation_id: id });
+  const c = await account(f.teacherToken, { action: 'take_credentials', operation_id: id });
+  const login = await studentAction(f.services, '', { action: 'login', username: 'native.student', password: c.credentials[0].temporary_password }, '127.0.0.1');
+  token = login.session.access_token;
+  studentId = (await f.services.store.one('lw_students', { username_key: 'native.student' }))!.id;
+});
+after(async () => f?.db.close());
+test('profile defaults, readiness, ownership, receipts and immutable roster fields', async () => {
+  assert.equal((await account(token, { action: 'me' })).profile.display_name, 'Fictional Learner');
+  const body = { action: 'update_student_profile', display_name: '  Kaibigang Addie  ', operation_id: crypto.randomUUID(), student_id: 'ignored', first_name: 'Forbidden' };
+  await assert.rejects(() => account(token, body));
+  await f.services.store.update('lw_students', { id: studentId }, { must_change_password: false, enrollment_confirmed: true });
+  assert.deepEqual(await account(token, body), { display_name: 'Kaibigang Addie' });
+  assert.deepEqual(await account(token, body), { display_name: 'Kaibigang Addie' });
+  await assert.rejects(() => account(token, { ...body, display_name: 'Changed' }));
+  await assert.rejects(() => account(f.teacherToken, body));
+  await assert.rejects(() => account(f.otherToken, body));
+  for (const name of ['', 'x'.repeat(121), 'bad\nname'])
+    await assert.rejects(() => account(token, { ...body, operation_id: crypto.randomUUID(), display_name: name }));
+  const profile = (await account(token, { action: 'me' })).profile;
+  assert.equal(profile.first_name, 'Fictional'); assert.equal(profile.username, 'native.student');
+  assert.equal(profile.display_name, 'Kaibigang Addie');
+  await f.db.exec('set role authenticated');
+  await assert.rejects(() => f.db.exec(`select public.lw_update_student_profile('${studentId}',1,'{}')`));
+  await assert.rejects(() => f.db.exec(`update public.lw_students set display_name='Bypass'`));
+  await f.db.exec('reset role');
+});
+test('standalone games publish, play all eight modes without reading and never inflate lesson badges', async () => {
+  for (const entry of MODE_FIXTURES) {
+    const activity = structuredClone(entry.content.activities![0]);
+    const content = { ...entry.content, kind: 'game' as const, pages: [], glossary: [], activities: [activity] };
+    assert.equal(validateLesson(content, true).kind, 'game');
+    const lesson_id = crypto.randomUUID();
+    const op = (action: string, extra: any = {}) => ({ action, lesson_id, operation_id: crypto.randomUUID(), ...extra });
+    await learning(f.teacherToken, op('save_draft', { version: 0, content }));
+    await assert.rejects(() => learning(token, op('start_activity', { activity_id: activity.id })));
+    await assert.rejects(() => learning(f.otherToken, op('publish', { version: 1 })));
+    const publish = op('publish', { version: 1 });
+    await learning(f.teacherToken, publish); await learning(f.teacherToken, publish);
+    const publicLesson = (await learning(token, { action: 'workspace' })).lessons.find((l: any) => l.id === lesson_id);
+    assert.equal(publicLesson.content.kind, 'game'); assert.deepEqual(publicLesson.content.pages, []);
+    for (const key of ['solution', 'accepted', 'explanation', 'example', 'rationales'])
+      assert.equal(publicLesson.content.activities[0].items[0][key], undefined);
+    await assert.rejects(() => learning(token, op('reading', { page: 0, complete: true })));
+    const started = await learning(token, op('start_activity', { activity_id: activity.id }));
+    const item = activity.items[0];
+    const response = activity.mode === 'flashcard' ? 'review' : activity.mode === 'typed_answer' ? (item as any).accepted[0] : (item as any).solution;
+    const answer = op('submit_activity', { activity_id: activity.id, attempt_id: started.activity_attempt.id, index: 0, response });
+    const result = await learning(token, answer);
+    assert.equal(result.activity_attempt.complete, true, activity.mode);
+    assert.deepEqual(await learning(token, answer), result);
+    assert.deepEqual((await learning(token, { action: 'operation_status', operation_id: answer.operation_id })).result, result);
+    const report = await learning(f.teacherToken, { action: 'report', lesson_id, completion: 'complete' });
+    assert.equal(report.students.length, 1); assert.equal(report.students[0].reading, null);
+    assert.equal((await learning(f.teacherToken, { action: 'report', lesson_id, completion: 'unfinished' })).students.length, 0);
+  }
+  const ws = await learning(token, { action: 'workspace' });
+  assert.equal(ws.reading.length, 0); assert.equal(ws.attempts.length, 0);
+  assert.deepEqual(ws.achievement_counts, { reading: 0, activity: 0 }); assert.deepEqual(ws.achievements, []);
+});
+test('standalone structural rules reject mixed content and keep legacy reading requirements', () => {
+  const base = MODE_FIXTURES[0].content;
+  assert.throws(() => validateLesson({ ...base, kind: 'game' }, true));
+  assert.throws(() => validateLesson({ ...base, kind: 'game', pages: [], activities: [] }, true));
+  assert.throws(() => validateLesson({ ...base, pages: [] }, true));
+  assert.throws(() => validateLesson({ ...base, kind: 'unknown' }, true));
+  assert.ok(validateLesson(base, true).pages.length);
+});
+

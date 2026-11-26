@@ -1,0 +1,458 @@
+extends Node
+## Account transport. Sessions persist only through an OS-protected vault.
+signal expired
+signal refresh_finished(result: Dictionary)
+signal offline_progress
+
+var base_url := ""
+var publishable_key := ""
+var portal_url := "http://127.0.0.1:4180"
+var token := ""
+var role := ""
+var profile: Dictionary = {}
+var classroom: Dictionary = {}
+var fixture_mode := false
+var _generation := 0
+var recovery_token := ""
+var refresh_token := ""
+var expires_at := 0
+var user_id := ""
+var _refreshing := false
+var _vault: Object
+var _refresh_clock := 0.0
+var offline_store: RefCounted
+var _offline_busy := false
+
+func offline_enabled() -> bool:
+	return offline_store != null
+
+func _open_offline_store() -> void:
+	if _vault == null or not _vault.has_method("saveLearning") or user_id.is_empty():
+		return
+	var expected := (base_url + "\n" + user_id).sha256_text()
+	if offline_store == null or offline_store.partition != expected:
+		offline_store = preload("res://scripts/OfflineLearning.gd").new()
+		offline_store.open(_vault, base_url, user_id)
+		offline_store.progress.connect(func(): offline_progress.emit())
+
+func _lock_offline() -> void:
+	if offline_store != null:
+		offline_store.lock()
+
+func _restore_offline() -> bool:
+	_open_offline_store()
+	if offline_store == null or not offline_store.can_restore():
+		return false
+	role = "student"
+	profile = offline_store.state.profile.duplicate(true)
+	classroom = offline_store.state["class"].duplicate(true)
+	offline_store.offline = true
+	return true
+
+func _ready() -> void:
+	var configuration := ConfigFile.new()
+	if configuration.load("res://config/public.cfg") == OK:
+		base_url = str(configuration.get_value("backend", "url", "")).trim_suffix("/")
+		publishable_key = str(configuration.get_value("backend", "publishable_key", ""))
+		portal_url = str(configuration.get_value("backend", "teacher_portal_url", portal_url))
+	if not OS.has_feature("template") and not OS.get_environment("LW_SUPABASE_URL").is_empty():
+		base_url = OS.get_environment("LW_SUPABASE_URL").trim_suffix("/")
+		publishable_key = OS.get_environment("LW_SUPABASE_PUBLISHABLE_KEY")
+	# Fixtures can only be opted into when running source with the editor binary.
+	fixture_mode = not OS.has_feature("template") and "--fixture" in OS.get_cmdline_user_args()
+	if fixture_mode:
+		base_url = "http://127.0.0.1:4181"
+		publishable_key = "local-fixture"
+		portal_url = "http://127.0.0.1:4180"
+	# Fixtures must never read, overwrite or delete a real saved account.
+	if fixture_mode:
+		return
+	# Source-only --script harnesses inject their own fake or isolated real vault.
+	# They must never gain access to the normal user's persisted account.
+	if not OS.has_feature("template") and ("--script" in OS.get_cmdline_args() or "-s" in OS.get_cmdline_args()):
+		return
+	if OS.has_feature("android") and Engine.has_singleton("SecureSession"):
+		_vault = Engine.get_singleton("SecureSession")
+	elif OS.has_feature("windows") and ClassDB.class_exists("WindowsSessionVault"):
+		var directory := ProjectSettings.globalize_path("user://")
+		if DirAccess.make_dir_recursive_absolute(directory) == OK:
+			var vault: Object = ClassDB.instantiate("WindowsSessionVault")
+			if vault.open(directory):
+				_vault = vault
+	if _vault == null and (OS.has_feature("windows") or OS.has_feature("android")):
+		push_warning("Secure session storage unavailable; sign-in will last only for this run.")
+
+func session_storage_available() -> bool:
+	return _vault != null and not fixture_mode
+
+func _process(delta: float) -> void:
+	_refresh_clock += delta
+	if _refresh_clock >= 30.0:
+		_refresh_clock = 0.0
+		if not token.is_empty() and expires_at <= int(Time.get_unix_time_from_system()) + 60:
+			await refresh_session()
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_RESUMED and not token.is_empty():
+		_resume_session.call_deferred()
+
+func _resume_session() -> void:
+	var result := await refresh_session()
+	if not result.has("error") and not token.is_empty():
+		await load_profile()
+
+func _persist() -> void:
+	if not session_storage_available():
+		return
+	var saved: bool = _vault.saveSession(JSON.stringify({"version": 1, "url": base_url, "access_token": token,
+		"refresh_token": refresh_token, "expires_at": expires_at, "user_id": user_id}))
+	if not saved:
+		# No plaintext fallback. The current session can only live in memory.
+		_vault.clearSession()
+		push_warning("Secure session save failed; sign-in will last only for this run.")
+
+func _accept_session(session: Dictionary) -> Dictionary:
+	if not session.get("user") is Dictionary:
+		return {"error": {"code": "session_invalid", "message": "Pumasok muli para magpatuloy."}}
+	var access := str(session.get("access_token", ""))
+	var refresh := str(session.get("refresh_token", ""))
+	var identity := str(session.get("user", {}).get("id", ""))
+	if access.is_empty() or refresh.is_empty() or identity.is_empty() or (not user_id.is_empty() and identity != user_id):
+		return {"error": {"code": "session_invalid", "message": "Pumasok muli para magpatuloy."}}
+	token = access
+	refresh_token = refresh
+	user_id = identity
+	expires_at = int(session.get("expires_at", int(Time.get_unix_time_from_system()) + int(session.get("expires_in", 3600))))
+	_persist()
+	return {}
+
+func restore_session() -> Dictionary:
+	if not session_storage_available() or not configured():
+		return {"restored": false}
+	var stored := str(_vault.loadSession())
+	if stored.is_empty():
+		return {"restored": false}
+	var decoder := JSON.new()
+	var parsed := decoder.parse(stored)
+	var data: Variant = decoder.data if parsed == OK else null
+	if not data is Dictionary or data.get("version") != 1 or data.get("url") != base_url or not data.get("refresh_token") is String or not data.get("user_id") is String or not data.get("access_token") is String or not data.get("expires_at") is float and not data.get("expires_at") is int:
+		clear_session()
+		return {"restored": false}
+	refresh_token = data.refresh_token
+	user_id = data.user_id
+	token = str(data.get("access_token", ""))
+	expires_at = int(data.get("expires_at", 0))
+	var refreshed := await refresh_session(true)
+	if refreshed.has("error"):
+		if refreshed.error.get("code") in preload("res://scripts/OfflineLearning.gd").TRANSIENT:
+			if _restore_offline():
+				return {"restored":true,"offline":true}
+		return refreshed
+	var me := await load_profile()
+	if me.has("error"):
+		if me.error.get("code") in preload("res://scripts/OfflineLearning.gd").TRANSIENT and _restore_offline():
+			return {"restored":true,"offline":true}
+		return me
+	return {"restored": true}
+
+func refresh_session(force := false) -> Dictionary:
+	if _refreshing:
+		return await refresh_finished
+	if not force and expires_at > int(Time.get_unix_time_from_system()) + 60:
+		return {}
+	if refresh_token.is_empty():
+		return {"error": {"code": "session_invalid", "message": "Pumasok muli para magpatuloy."}}
+	_refreshing = true
+	var response := await _transport("/auth/v1/token?grant_type=refresh_token", {"refresh_token": refresh_token}, false)
+	if not response.has("error"):
+		response = _accept_session(response)
+	var failure: String = response.get("error", {}).get("code", "")
+	if failure in ["session_invalid", "refresh_token_not_found", "refresh_token_already_used", "invalid_grant", "session_not_found", "user_not_found", "user_banned"]:
+		_lock_offline()
+		clear_session()
+		expired.emit()
+	_refreshing = false
+	refresh_finished.emit(response)
+	return response
+
+func configured() -> bool:
+	if base_url.begins_with("http://127.0.0.1:"):
+		return not publishable_key.is_empty()
+	if not base_url.begins_with("https://"):
+		return false
+	if publishable_key.begins_with("sb_publishable_"):
+		return not publishable_key.trim_prefix("sb_publishable_").is_empty()
+	var parts := publishable_key.split(".")
+	if parts.size() != 3 or not publishable_key.begins_with("eyJ"):
+		return false
+	var payload := parts[1].replace("-", "+").replace("_", "/")
+	while payload.length() % 4 != 0:
+		payload += "="
+	var claims: Variant = JSON.parse_string(Marshalls.base64_to_utf8(payload))
+	return claims is Dictionary and claims.get("role") == "anon"
+
+func clear_session() -> void:
+	_generation += 1
+	if offline_store != null:
+		offline_store.active = false
+	offline_store = null
+	_offline_busy = false
+	token = ""
+	role = ""
+	profile = {}
+	classroom = {}
+	recovery_token = ""
+	refresh_token = ""
+	expires_at = 0
+	user_id = ""
+	if session_storage_available() and not _vault.clearSession():
+		push_warning("Secure session removal failed.")
+
+func _request(path: String, body: Dictionary, authenticated := true, credential := "") -> Dictionary:
+	if authenticated and credential.is_empty() and not refresh_token.is_empty():
+		var refreshed := await refresh_session()
+		if refreshed.has("error"):
+			return refreshed
+	var result := await _transport(path, body, authenticated, credential)
+	var code: String = result.get("error", {}).get("code", "")
+	# Only retry a request rejected before execution; keep its original operation ID.
+	if code == "session_expired" and authenticated and credential.is_empty() and not refresh_token.is_empty():
+		var refreshed := await refresh_session(true)
+		if refreshed.has("error"):
+			return refreshed
+		result = await _transport(path, body, authenticated, credential)
+		code = result.get("error", {}).get("code", "")
+	if code in ["session_invalid", "session_expired"] and authenticated and credential.is_empty():
+		_lock_offline()
+		clear_session()
+		expired.emit()
+	return result
+
+func _transport(path: String, body: Dictionary, authenticated := true, credential := "") -> Dictionary:
+	if not configured():
+		return {"error": {"code": "configuration", "message": "Hindi makakonekta ang app sa serbisyo ng account. Ipasuri ang configuration sa tagapangasiwa."}}
+	var generation := _generation
+	var request := HTTPRequest.new()
+	request.timeout = 30.0
+	add_child(request)
+	var headers := PackedStringArray(["Content-Type: application/json", "apikey: " + publishable_key])
+	if authenticated:
+		headers.append("Authorization: Bearer " + (credential if not credential.is_empty() else token))
+	var method := HTTPClient.METHOD_PUT if path == "/auth/v1/user" else HTTPClient.METHOD_POST
+	var started := request.request(base_url + path, headers, method, JSON.stringify(body))
+	if started != OK:
+		request.queue_free()
+		return {"error": {"code": "network", "message": "Hindi makakonekta. Subukan muli kapag may koneksiyon."}}
+	var response: Array = await request.request_completed
+	request.queue_free()
+	if generation != _generation:
+		return {"error": {"code": "cancelled", "message": "Kinansela ang kahilingan."}}
+	if response[0] != HTTPRequest.RESULT_SUCCESS:
+		return {"error": {"code": "unconfirmed", "message": "Walang kumpirmasyon mula sa server. Suriin ang koneksiyon bago subukan muli."}}
+	var parsed: Variant = JSON.parse_string(response[3].get_string_from_utf8())
+	if not parsed is Dictionary:
+		return {"error": {"code": "response", "message": "Hindi mabasa ang tugon. Subukan muli."}}
+	if response[1] >= 400:
+		return _http_error(path, response[1], parsed)
+	return parsed
+
+func _http_error(path: String, status: int, parsed: Dictionary) -> Dictionary:
+	var detail: Dictionary = parsed.error if parsed.get("error") is Dictionary else parsed
+	var fallback_code := str(parsed.error) if parsed.get("error") is String else "request_failed"
+	var code := str(detail.get("error_code", detail.get("code", fallback_code)))
+	var message := str(detail.get("msg", detail.get("message", "")))
+	if message.to_lower().contains("api key") or code.to_lower() in ["invalid_api_key", "invalidapikey"]:
+		message = "Hindi makakonekta ang app sa serbisyo ng account. Ipasuri ang configuration sa tagapangasiwa."
+	elif status == 429:
+		message = "Napakaraming kahilingan. Maghintay bago subukan muli."
+	elif path.contains("grant_type=refresh_token") and status in [400, 401, 403]:
+		code = "session_invalid"
+	elif path == "/auth/v1/recover":
+		message = "Hindi makumpirma ang pagpapadala ng reset code. Subukan muli mamaya."
+	elif message.is_empty():
+		message = "Hindi makumpleto ng serbisyo ng account ang kahilingan. Subukan muli mamaya."
+	return {"error": {"code": code, "message": message, "path": path}}
+
+func login_student(username: String, password: String) -> Dictionary:
+	clear_session()
+	var response := await _request("/functions/v1/student-session", {"action": "login", "username": username.strip_edges(), "password": password}, false)
+	if response.has("error"):
+		return response
+	var accepted := _accept_session(response.get("session", {}))
+	if accepted.has("error"):
+		return accepted
+	return await load_profile()
+
+func login_teacher(email: String, password: String) -> Dictionary:
+	clear_session()
+	var response := await _request("/auth/v1/token?grant_type=password", {"email": email.strip_edges(), "password": password}, false)
+	if response.has("error"):
+		return response
+	var accepted := _accept_session(response)
+	if accepted.has("error"):
+		return accepted
+	var user: Dictionary = response.get("user", {})
+	var display_name := str(user.get("user_metadata", {}).get("display_name", email.get_slice("@", 0)))
+	var onboarding := await account({"action": "onboard_teacher", "display_name": display_name})
+	if onboarding.has("error"):
+		clear_session()
+		onboarding.error.message = "Hindi mabuksan ang profile ng guro. Subukan muli mamaya."
+		return onboarding
+	var me := await load_profile()
+	if me.has("error"):
+		clear_session()
+		me.error.message = "Hindi mabuksan ang profile ng guro. Subukan muli mamaya."
+		return me
+	if role != "teacher":
+		clear_session()
+		return {"error": {"message": "Gamitin ang teacher account para sa bahaging ito."}}
+	return me
+
+func load_profile() -> Dictionary:
+	var response := await account({"action": "me"})
+	if response.has("error"):
+		if response.error.get("code") == "not_allowed":
+			_lock_offline()
+			clear_session()
+			expired.emit()
+			return {"error": {"code": "session_invalid", "message": "Hindi na available ang account. Pumasok muli o lumapit sa guro."}}
+		return response
+	role = str(response.get("role", ""))
+	profile = response.get("profile", {})
+	classroom = response.get("class") if response.get("class") is Dictionary else {}
+	if role == "student" and not profile.get("must_change_password", true) and profile.get("enrollment_confirmed", false):
+		_open_offline_store()
+		if offline_store != null:
+			offline_store.enroll(profile, classroom)
+	return response
+
+func account(body: Dictionary) -> Dictionary:
+	return await _request("/functions/v1/account-api", body)
+
+func learning(body: Dictionary) -> Dictionary:
+	if offline_store == null or role != "student":
+		return await _learning_raw(body)
+	if _offline_busy:
+		return {"error":{"code":"offline_busy","message":"Sandali lang, nagsi-sync pa."}}
+	var store := offline_store
+	if body.action == "workspace":
+		_offline_busy = true
+		var me := await load_profile()
+		var result: Dictionary
+		if me.has("error"):
+			if me.error.get("code") in store.TRANSIENT and store.can_restore():
+				store.offline = true
+				result = store.view()
+			else:
+				result = me
+		else:
+			result = await store.refresh(_learning_raw)
+			if result.get("error", {}).get("code") == "not_allowed":
+				store.lock()
+				clear_session()
+				expired.emit()
+		_offline_busy = false
+		return result
+	if body.action not in store.WRITES:
+		return await _learning_raw(body)
+	# A disconnected device never extends an authoritative Time Attack deadline.
+	if store.offline and body.action in ["submit_activity", "advance_activity", "resume_activity"]:
+		var timed: Dictionary = store.find_record(store.view(), "activity_attempts", body.lesson_id, body.get("activity_id", ""))
+		if timed.get("mode") == "time_attack" and timed.get("kind") == "assessment":
+			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
+	_offline_busy = true
+	var local: Dictionary = store.queue_write(body)
+	if not local.has("error") and not store.offline:
+		var synced: Dictionary = await store.synchronize(_learning_raw)
+		if synced.has("error"):
+			if synced.error.get("code") in store.TRANSIENT:
+				store.offline = true
+			elif synced.error.get("code") in ["session_invalid", "session_expired", "cancelled"]:
+				local = synced
+			else:
+				local = synced
+		else:
+			local = synced.results.get(body.operation_id, local)
+	if not local.has("error") and store.offline and local.get("activity_attempt", {}).get("mode") == "time_attack" and local.activity_attempt.get("kind") == "assessment":
+		local = {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
+	_offline_busy = false
+	return local
+
+func _learning_raw(body: Dictionary) -> Dictionary:
+	return await _request("/functions/v1/learning-api", body)
+
+func change_password(current: String, replacement: String) -> Dictionary:
+	var response := await _request("/functions/v1/student-session", {"action": "change_password", "current_password": current, "new_password": replacement})
+	if response.has("error"):
+		return response
+	var accepted := _accept_session(response.get("session", {}))
+	if accepted.has("error"):
+		clear_session()
+		return accepted
+	return await load_profile()
+
+func teacher_signup(name: String, email: String, password: String) -> Dictionary:
+	var response := await _request("/auth/v1/signup", {"email": email, "password": password, "data": {"display_name": name}}, false)
+	return _teacher_signup_result(response)
+
+func _teacher_signup_result(response: Dictionary) -> Dictionary:
+	if response.has("error"):
+		return response
+	# GoTrue can return an obfuscated existing user with no identities, even on HTTP 200.
+	# Raw REST returns the user directly; wrapped adapters may return it under `user`.
+	var user: Variant = response.get("user", response)
+	if user is Dictionary and user.get("identities") is Array and user.identities.is_empty():
+		return {"error": {"code": "user_already_exists", "message": "May account na sa email na ito. Mag-sign in o i-reset ang password."}}
+	return response
+
+func teacher_send_code(email: String, recovery: bool) -> Dictionary:
+	return await _request("/auth/v1/recover" if recovery else "/auth/v1/resend", {"email": email, "type": "signup"}, false)
+
+func teacher_verify(email: String, code: String, recovery: bool, display_name: String) -> Dictionary:
+	var response := await _request("/auth/v1/verify", {"email": email, "token": code, "type": "recovery" if recovery else "email"}, false)
+	if response.has("error"):
+		return response
+	var access := str(response.get("access_token", ""))
+	if access.is_empty():
+		return {"error": {"message": "Walang verification session. Magpadala muli ng code."}}
+	if recovery:
+		recovery_token = access
+		return {"verified": true}
+	var accepted := _accept_session(response)
+	if accepted.has("error"):
+		return accepted
+	var verified_name := display_name
+	if verified_name.is_empty():
+		verified_name = str(response.get("user", {}).get("user_metadata", {}).get("display_name", email.get_slice("@", 0)))
+	var enrolled := await account({"action": "onboard_teacher", "display_name": verified_name})
+	if enrolled.has("error"):
+		clear_session()
+		return enrolled
+	return await load_profile()
+
+func teacher_reset(password: String) -> Dictionary:
+	if recovery_token.is_empty():
+		return {"error": {"message": "Patunayan muli ang reset code."}}
+	var response := await _request("/auth/v1/user", {"password": password}, true, recovery_token)
+	if not response.has("error"):
+		await _request("/auth/v1/logout?scope=global", {}, true, recovery_token)
+		recovery_token = ""
+	return response
+
+func logout() -> void:
+	# Clear the private interface immediately; a failed network logout never retains it.
+	if offline_store != null:
+		offline_store.clear()
+	var old_token := token
+	var old_role := role
+	clear_session()
+	if old_token.is_empty():
+		return
+	var request := HTTPRequest.new()
+	request.timeout = 10
+	add_child(request)
+	var path := "/auth/v1/logout?scope=local" if old_role == "teacher" else "/functions/v1/student-session"
+	request.request_completed.connect(func(_result, _code, _headers, _body): request.queue_free(), CONNECT_ONE_SHOT)
+	var started := request.request(base_url + path, PackedStringArray(["Content-Type: application/json", "apikey: " + publishable_key, "Authorization: Bearer " + old_token]), HTTPClient.METHOD_POST, JSON.stringify({"action": "logout"}))
+	if started != OK:
+		request.queue_free()

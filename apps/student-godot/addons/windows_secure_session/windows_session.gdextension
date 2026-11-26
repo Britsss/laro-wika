@@ -1,0 +1,8 @@
+[configuration]
+entry_symbol = "windows_session_init"
+compatibility_minimum = "4.7"
+reloadable = false
+
+[libraries]
+windows.debug.x86_64 = "res://addons/windows_secure_session/bin/windows_session.debug.x86_64.dll"
+windows.release.x86_64 = "res://addons/windows_secure_session/bin/windows_session.release.x86_64.dll"

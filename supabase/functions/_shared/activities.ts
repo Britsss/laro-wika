@@ -1,0 +1,97 @@
+import { AppError } from './contracts.ts';
+
+export const MODES = ['multiple_choice','matching','drag_match','flashcard','story','time_attack','typing','typed_answer'] as const;
+export type ActivityMode = typeof MODES[number];
+export type Activity = { id: string; mode: ActivityMode; title: string; instructions: string; items: ActivityItem[] };
+export type ActivityItem = { id: string; prompt: string; explanation: string; [key: string]: any };
+export type ActivityAttempt = { id:string; student_id:string; lesson_id:string; activity_id:string; mode:ActivityMode; kind:'assessment'|'practice'; answers:Array<Record<string,unknown>>; complete:boolean; score:number|null; total:number; state:'active'|'paused'|'feedback'|'complete'; deadline:string|null; remaining_ms:number };
+export type ActivityReceipt = { activity_attempt:ActivityAttempt; new_achievements:Array<Record<string,unknown>>; server_time:string };
+const invalid = () => new AppError(400, 'activity_invalid', 'Suriin ang uri, tanong, sagot at paliwanag ng laro.');
+export function activityText(v: unknown, max = 1500, required = true): string {
+  if (typeof v !== 'string' || v.length > max || (required && !v.trim()) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v)) throw invalid();
+  return v.trim();
+}
+function id(v: unknown): string { if (typeof v !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(v)) throw invalid(); return v; }
+function list(v: unknown, min = 1, max = 20): any[] { if (!Array.isArray(v) || v.length < min || v.length > max) throw invalid(); return v; }
+function unique(v: string[]) { if (new Set(v).size !== v.length) throw invalid(); }
+function entries(v: unknown, min = 2, max = 12): Array<{id: string; text: string}> {
+  const rows = list(v,min,max).map(x => ({id:id(x?.id),text:activityText(x?.text,500)})); unique(rows.map(x=>x.id)); return rows;
+}
+export function validateActivities(raw: unknown): Activity[] {
+  const modes = new Set<string>(), ids = new Set<string>();
+  return list(raw,0,8).map(a => {
+    if (!a || !MODES.includes(a.mode) || modes.has(a.mode) || ids.has(a.id)) throw invalid();
+    modes.add(a.mode); ids.add(a.id);
+    const itemIds = new Set<string>();
+    const items = list(a.items).map(i => {
+      const item: ActivityItem = {id:id(i?.id),prompt:activityText(i?.prompt,1000),explanation:activityText(i?.explanation,1500)};
+      if (itemIds.has(item.id)) throw invalid(); itemIds.add(item.id);
+      switch (a.mode as ActivityMode) {
+        case 'multiple_choice': case 'story': case 'time_attack':
+          item.choices = list(i.choices,3,3).map(x=>activityText(x,300)); unique(item.choices);
+          if (!Number.isInteger(i.solution) || i.solution<0 || i.solution>=3) throw invalid(); item.solution=i.solution;
+          if (a.mode==='story') item.passage=activityText(i.passage,8000);
+          break;
+        case 'matching': case 'drag_match': {
+          item.left=entries(i.left); item.right=entries(i.right,2,a.mode==='drag_match'?6:12);
+          if (a.mode==='matching' && item.left.length!==item.right.length) throw invalid();
+          if (!i.solution || typeof i.solution!=='object' || Array.isArray(i.solution) || Object.keys(i.solution).length!==item.left.length) throw invalid();
+          item.solution={};
+          for (const l of item.left) { const r=i.solution[l.id]; if (!item.right.some((x:any)=>x.id===r)) throw invalid(); item.solution[l.id]=r; }
+          if (a.mode==='matching') unique(Object.values(item.solution));
+          if(i.rationales!==undefined) {
+            if(!i.rationales || typeof i.rationales!=='object' || Array.isArray(i.rationales) || Object.keys(i.rationales).length!==item.left.length) throw invalid();
+            item.rationales=Object.fromEntries(item.left.map((x:any)=>[x.id,activityText(i.rationales[x.id],1500)]));
+          }
+          break;
+        }
+        case 'flashcard': item.meaning=activityText(i.meaning,1500); item.example=activityText(i.example,1500); break;
+        case 'typing': {
+          item.tokens=entries(i.tokens,2,24); item.example=activityText(i.example,1500);
+          item.solution=list(i.solution,item.tokens.length,item.tokens.length).map(id); unique(item.solution);
+          if (!item.solution.every((x:string)=>item.tokens.some((t:any)=>t.id===x))) throw invalid();
+          break;
+        }
+        case 'typed_answer':
+          item.accepted=list(i.accepted,1,10).map(x=>activityText(x,300));
+          unique(item.accepted.map(normalizeWritten)); item.hint=activityText(i.hint??'',500,false); break;
+      }
+      return item;
+    });
+    return {id:id(a.id),mode:a.mode,title:activityText(a.title,160),instructions:activityText(a.instructions,1500),items};
+  });
+}
+// NFC retains Filipino letters/accents. Punctuation and diacritics are significant.
+export function normalizeWritten(s: string): string { return s.normalize('NFC').trim().replace(/\s+/gu,' ').toLocaleLowerCase('fil-PH'); }
+export function publicActivity(a: Activity) {
+  return {...a,items:a.items.map(i=>{ const {solution,accepted,explanation,example,rationales,...publicItem}=i; return publicItem; })};
+}
+export function evaluateActivity(a: Activity, index: number, response: unknown) {
+  const i=a.items[index]; if (!i) throw invalid();
+  const base:any={item_id:i.id,response,explanation:i.explanation};
+  switch(a.mode) {
+    case 'multiple_choice': case 'story': case 'time_attack':
+      if (a.mode==='time_attack' && response===null) return {...base,correct:false,solution:i.solution,timeout:true};
+      if (!Number.isInteger(response) || Number(response)<0 || Number(response)>=i.choices.length) throw invalid();
+      return {...base,correct:response===i.solution,solution:i.solution};
+    case 'matching': case 'drag_match': {
+      if (!response || typeof response!=='object' || Array.isArray(response) || Object.keys(response).length!==i.left.length) throw invalid();
+      const r=response as Record<string,string>;
+      if (!i.left.every((x:any)=>i.right.some((y:any)=>y.id===r[x.id]))) throw invalid();
+      if (a.mode==='matching') unique(Object.values(r));
+      const verdicts=i.left.map((x:any)=>({id:x.id,correct:r[x.id]===i.solution[x.id],solution:i.solution[x.id],explanation:i.rationales?.[x.id]??i.explanation}));
+      return {...base,correct:verdicts.every((x:any)=>x.correct),correct_count:verdicts.filter((x:any)=>x.correct).length,total:verdicts.length,verdicts};
+    }
+    case 'flashcard':
+      if (response!=='known' && response!=='review') throw invalid();
+      return {...base,meaning:i.meaning,example:i.example,rating:response};
+    case 'typing': {
+      const tokens=list(response,i.tokens.length,i.tokens.length).map(id); unique(tokens);
+      if (!tokens.every(x=>i.tokens.some((t:any)=>t.id===x))) throw invalid();
+      return {...base,example:i.example,practice:true};
+    }
+    case 'typed_answer':
+      const answer=activityText(response,300);
+      return {...base,correct:i.accepted.some((x:string)=>normalizeWritten(x)===normalizeWritten(answer)),accepted:i.accepted};
+  }
+}

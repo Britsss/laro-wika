@@ -1,0 +1,33 @@
+[gd_resource type="Theme" load_steps=6 format=3]
+[ext_resource type="FontFile" path="res://assets/Fredoka.ttf" id="1"]
+
+[sub_resource type="FontVariation" id="FredokaBody"]
+base_font = ExtResource("1")
+variation_opentype = {"wght": 450, "wdth": 100}
+variation_embolden = 0.5
+
+[sub_resource type="FontVariation" id="FredokaLabel"]
+base_font = ExtResource("1")
+variation_opentype = {"wght": 500, "wdth": 100}
+variation_embolden = 0.5
+
+[sub_resource type="FontVariation" id="FredokaButton"]
+base_font = ExtResource("1")
+variation_opentype = {"wght": 550, "wdth": 100}
+variation_embolden = 0.8
+
+[sub_resource type="FontVariation" id="FredokaHeading"]
+base_font = ExtResource("1")
+variation_opentype = {"wght": 600, "wdth": 100}
+variation_embolden = 1.2
+
+[resource]
+default_font = SubResource("FredokaBody")
+default_font_size = 27
+Typography/fonts/body = SubResource("FredokaBody")
+Typography/fonts/label = SubResource("FredokaLabel")
+Typography/fonts/button = SubResource("FredokaButton")
+Typography/fonts/heading = SubResource("FredokaHeading")
+Button/fonts/font = SubResource("FredokaButton")
+Button/colors/font_color = Color(0.25,0.2,0.3,1)
+LineEdit/colors/font_color = Color(0.25,0.2,0.3,1)

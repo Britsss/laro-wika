@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext", "moduleResolution": "bundler", "jsx": "react-jsx",
+    "strict": true, "skipLibCheck": true, "allowImportingTsExtensions": true,
+    "noEmit": true, "types": ["node", "vite/client"]
+  },
+  "include": ["apps/teacher-web/src", "supabase/functions/_shared", "tests", "tools", "vite.config.ts"]
+}
