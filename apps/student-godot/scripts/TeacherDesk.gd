@@ -10,9 +10,9 @@ static func apply(w) -> void:
 	if previous:
 		paper.remove_child(previous)
 		previous.queue_free()
-	var landing: bool = w.route in TITLES and (w.route != "reports" or w.report.is_empty())
+	var loaded_report: bool = w.route == "reports" and w.report.has("lesson")
+	var landing: bool = w.route in TITLES and not loaded_report
 	w.shell.header.hide()
-	var loaded_report: bool = w.route == "reports" and not w.report.is_empty()
 	var section_icon: String = ["home","classes","lessons","reports","profile"][w.tab]
 	var title: String = TITLES.get(w.route, "")
 	if not landing:
@@ -30,6 +30,8 @@ static func apply(w) -> void:
 	heading.clip_contents = true
 	paper.add_child(heading)
 	paper.move_child(heading,0)
+	w.shell.desk_heading = heading
+	heading.visible = KeyboardLayout.height == 0
 	if home:
 		var room: TextureRect = w.shell.home_art("entry/teacher-classroom-v1.webp",Vector2.ZERO)
 		room.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -42,9 +44,12 @@ static func apply(w) -> void:
 	for edge in ["top","bottom","left","right"]:
 		inset.add_theme_constant_override("margin_"+edge,14)
 	heading.add_child(inset)
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation",8)
+	inset.add_child(stack)
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation",12)
-	inset.add_child(line)
+	stack.add_child(line)
 	var words := VBoxContainer.new()
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	words.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -67,17 +72,18 @@ static func apply(w) -> void:
 		if loaded_report or w.route == "report_detail":
 			parent_name = "Ulat"
 		words.add_child(w.shell.home_text(parent_name,14,Color("f3dfaa")))
-	words.add_child(w.shell.home_text(title,26 if landing else 22,Color.WHITE,600))
+	var title_column := words if landing else stack
+	title_column.add_child(w.shell.home_text(title,26 if landing else 22,Color.WHITE,600))
 	if not landing:
 		var back: Button = w.button("Bumalik", func(): w.navigate(-1), true, line)
 		back.size_flags_horizontal = Control.SIZE_SHRINK_END
 		back.name = "TeacherDeskBack"
 		back.set_meta("wrap_text", false)
 		back.autowrap_mode = TextServer.AUTOWRAP_OFF
-		back.custom_minimum_size = Vector2(92,44)
+		back.custom_minimum_size = Vector2(92,48)
 		back.accessibility_name = "Bumalik sa nakaraang pahina"
 
-	w._teacher_refresh_button.custom_minimum_size = Vector2(96,44)
+	w._teacher_refresh_button.custom_minimum_size = Vector2(96,48)
 	w._teacher_read_status.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if w._teacher_read_status.text.is_empty() else Control.SIZE_EXPAND_FILL
 	var selector = w.body.get_node_or_null("TeacherClassSelector")
 	if not selector:
@@ -123,14 +129,6 @@ static func apply(w) -> void:
 				var filters = w.body.find_child("Filter_all",true,false)
 				if filters:
 					w.body.move_child(filters.get_parent(),search.get_index()+1)
-		"reports":
-			if not w.data.get("lessons",[]).is_empty():
-				var prompt: Label = w.shell.home_text("Pumili ng aralin",19,Color("2c4f36"),600)
-				w.body.add_child(prompt)
-				for control in w.body.get_children():
-					if control is Button and control.text == str(w.data.lessons[0].content.title):
-						w.body.move_child(prompt,control.get_index())
-						break
 		"profile":
 			for control in w.body.get_children():
 				if control is CheckButton:

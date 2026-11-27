@@ -2,6 +2,7 @@ extends Node
 ## Presentation only: confirmed events enter here, never score or account writes.
 signal preferences_changed
 signal cue_started(cue: String)
+signal microphone_started
 const SETTINGS_PATH := "user://audio.cfg"
 var preferences_path := SETTINGS_PATH
 const CUES := ["ui-tap", "ui-back", "page-turn", "word-reveal", "answer-correct", "answer-reflect", "reading-complete", "activity-complete"]
@@ -13,6 +14,7 @@ var effects_volume := 0.8
 var music_volume := 0.5
 var context := ""
 var microphone_active := false
+var narrating := false
 var foreground := true
 var seen: Dictionary = {}
 var effects: Array[AudioStreamPlayer] = []
@@ -78,7 +80,7 @@ func set_preference(key: String, value: Variant, persist := true) -> void:
 
 func _mix() -> void:
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("SFX"), linear_to_db(maxf(0.0001, effects_volume)) - 8)
-	var duck := 6.0 if Time.get_ticks_msec() < _duck_until else 0.0
+	var duck := 18.0 if narrating else (6.0 if Time.get_ticks_msec() < _duck_until else 0.0)
 	AudioServer.set_bus_volume_db(AudioServer.get_bus_index("Music"), linear_to_db(maxf(0.0001, music_volume)) - 6 - duck)
 	AudioServer.set_bus_mute(AudioServer.get_bus_index("SFX"), muted or not effects_enabled or effects_volume <= 0 or microphone_active or not foreground)
 	AudioServer.set_bus_mute(AudioServer.get_bus_index("Music"), muted or not music_enabled or microphone_active or not foreground or context.is_empty())
@@ -100,10 +102,15 @@ func end_session() -> void:
 func set_microphone(value: bool) -> void:
 	microphone_active = value
 	if value:
+		microphone_started.emit()
 		_epoch += 1
 		_stop_effects()
 	_mix()
 	_sync_music()
+
+func set_narrating(value: bool) -> void:
+	narrating = value
+	_mix()
 
 func _stream(cue: String) -> AudioStream:
 	if not streams.has(cue):
@@ -317,6 +324,7 @@ func mute_button(parent: Control, pixel_layout := false) -> void:
 	control.custom_minimum_size.y = 44 if pixel_layout else 72
 	if not pixel_layout:
 		control.add_to_group("workspace_targets")
+	control.add_theme_font_override("font", preload("res://scripts/Typography.gd").font("button", 2.0))
 	control.add_theme_font_size_override("font_size", 16 if pixel_layout else 26)
 	var surface := StyleBoxFlat.new()
 	surface.bg_color = Color("fffaf0")

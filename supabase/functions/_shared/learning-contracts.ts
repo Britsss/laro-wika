@@ -4,7 +4,7 @@ import { publicActivity, validateActivities, type Activity } from './activities.
 export type ReadingPage = { text: string };
 export type Vocabulary = { word: string; meaning: string };
 export type ChoiceQuestion = { prompt: string; choices: string[]; correct: number; explanation: string };
-export type LessonContent = { kind?: 'lesson' | 'game'; title: string; description: string; pages: ReadingPage[]; glossary: Vocabulary[]; questions: ChoiceQuestion[]; schema_version?: 2; activities?: Activity[] };
+export type LessonContent = { kind?: 'lesson' | 'game'; title: string; description: string; topic?: string; pages: ReadingPage[]; glossary: Vocabulary[]; questions: ChoiceQuestion[]; schema_version?: 2; activities?: Activity[] };
 export type ReadingProgress = { page: number; complete: boolean };
 export type StudentContentEntry = { publication_id: string; schema_version: number; checksum: string; size_bytes: number };
 export type StudentContentManifest = { publications: StudentContentEntry[] };
@@ -33,6 +33,10 @@ export function validateLesson(raw: any, publishing = false): LessonContent {
       return { prompt: text(q.prompt, 1000), choices, correct: q.correct, explanation: text(q.explanation, 1500) };
     }),
   };
+  if (raw.topic !== undefined) {
+    const topic = text(raw.topic, 160, false).replace(/\s+/g, ' ');
+    if (topic) result.topic = topic;
+  }
   if (raw.activities !== undefined) {
     if (raw.schema_version !== 2 || result.questions.length) throw invalid();
     result.schema_version = 2;

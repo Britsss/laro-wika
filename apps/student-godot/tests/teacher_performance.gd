@@ -46,6 +46,8 @@ func run() -> void:
 	var shell: Node = ws.shell
 	var header: Node = ws.shell.header
 	var navigation: Node = ws.shell.tabs
+	await ws.navigate(3)
+	await ws.navigate(0)
 	var reads: int = ws.calls.size()
 	var samples: Array[float] = []
 	ws.delay = 2.0
@@ -157,14 +159,19 @@ func run() -> void:
 	check(ws.selected_class.id == "c2" and ws.data.fixture_class == "c2", "late class A response never replaces class B")
 	ws.report_mode = "practice"
 	ws.report_completion = "complete"
+	ws.report_topic = "pangngalan"
+	ws.report_date_from = "2026-11-01"
 	ws.teacher_ui.searches["lessons:c2"] = "Pangngalan"
 	ws._teacher_switch_class(ws.fake_classes[0])
-	check(ws.report_mode.is_empty(), "another class has independent report filters")
+	check(ws.report_mode.is_empty() and ws.report_topic.is_empty() and ws.report_date_from.is_empty(), "another class has independent report filters")
 	ws._teacher_switch_class(ws.fake_classes[1])
 	check(ws.report_mode == "practice" and ws.report_completion == "complete" and ws.teacher_ui.searches["lessons:c2"] == "Pangngalan", "class switch restores report filters and search")
 	await ws.refresh()
+	check(ws.report_topic == "pangngalan" and ws.report_date_from == "2026-11-01", "class switch restores topic and date")
 	ws.report_mode = ""
 	ws.report_completion = ""
+	ws.report_topic = ""
+	ws.report_date_from = ""
 	# Returning to a long roster restores its own scroll, including rapid switches.
 	for i in 35:
 		ws.fake_students.append({"id":"s%s" % i, "first_name":"Demo", "last_name":str(i), "username":"demo.%s" % i, "status":"active", "must_change_password":false, "enrollment_confirmed":true})

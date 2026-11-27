@@ -3,6 +3,8 @@ extends RefCounted
 var w
 var expanded: Dictionary = {}
 
+const Progression = preload("res://scripts/StudentProgression.gd")
+
 func _init(workspace) -> void:
 	w = workspace
 
@@ -140,7 +142,10 @@ func lesson_list() -> void:
 		detail += "\n%s pahina · %s" % [item.content.pages.size(),"may laro" if w.activity_ui.has_games(item.content) else "pagbasa lamang"]
 		if Backend.offline_enabled():
 			detail = (detail + "\n" + Backend.offline_store.status(item.id)).strip_edges()
-		var target := row("%02d" % index,str(item.content.title),detail,func(): w.open_lesson(item),trail)
+		var prerequisite := Progression.locked_prerequisite(w.data, item.id)
+		if not prerequisite.is_empty():
+			detail = "Naka-lock · " + Progression.lock_text(prerequisite)
+		var target := row("%02d" % index,str(item.content.title),detail,func(): w.open_lesson(item),trail,not prerequisite.is_empty())
 		target.name = "HomeLesson"+str(index)
 		var marker := Control.new()
 		marker.name = "Checkpoint_"+str(item.id)
@@ -157,7 +162,7 @@ func lesson_list() -> void:
 	encouragement.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	w.body.add_child(tip)
 
-func row(number: String, title: String, detail: String, action: Callable, parent: Node = null) -> Button:
+func row(number: String, title: String, detail: String, action: Callable, parent: Node = null, locked := false) -> Button:
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -178,7 +183,7 @@ func row(number: String, title: String, detail: String, action: Callable, parent
 	copy(words,title,17,Color("3e304c"))
 	copy(words,detail,14)
 	line.add_child(words)
-	var arrow: Label = w.shell.home_text("→",18,Color("6942a0"))
+	var arrow: Label = w.shell.home_text("" if locked else "→",18,Color("6942a0"))
 	arrow.custom_minimum_size.x = 18
 	line.add_child(arrow)
 	panel.add_child(line)
@@ -223,14 +228,16 @@ func reader() -> void:
 	w.body.add_child(tools)
 	w.activity_progress(w.page+1,item.content.pages.size())
 	w.body.get_child(w.body.get_child_count()-1).accessibility_name = "Posisyon sa babasahin: pahina %s sa %s" % [w.page+1,item.content.pages.size()]
-	var passage: Label = copy(w.body,str(item.content.pages[w.page].text),24 if w.large_text else 19,Color("3e304c"))
+	var page_text := str(item.content.pages[w.page].text)
+	w.narration_control("Pakinggan ang pahina", page_text)
+	var passage: Label = copy(w.body,page_text,24 if w.large_text else 19,Color("3e304c"))
 	passage.name = "ReadingPassage"
 	passage.add_theme_constant_override("line_spacing",9)
 	if not item.content.glossary.is_empty():
 		disclosure("Kahulugan ng mga salita","ReadingGlossary",func():
 			for word in item.content.glossary:
 				w.button(word.word+" · kahulugan",func(): w.notify(word.meaning,"information",word.word),true).set_meta("audio_cue","word-reveal"))
-	w.read_aloud.configure(str(item.id)+":"+str(w.page),str(item.content.pages[w.page].text))
+	w.read_aloud.configure(str(item.id)+":"+str(w.page),page_text)
 	disclosure("Magsanay bumasa · opsyonal","ReadingHelp",func():
 		var practice := preload("res://scripts/ReadAloudPanel.gd").new()
 		w.body.add_child(practice)
@@ -257,7 +264,12 @@ func score_bar(parent: VBoxContainer, title: String, score: int, total: int) -> 
 	parent.add_child(bar)
 
 func progress() -> void:
-	w.label("Bawat hakbang, may natututuhan.",26,w.MUTED)
+	var totals: Dictionary = w.data["_confirmed_rewards"] if w.data.has("_confirmed_rewards") else Progression.totals(w.data)
+	var rewards := section("Mga bituin at XP","progress")
+	copy(rewards,"%s bituin · %s XP" % [totals.stars,totals.xp],22,Color("3e304c"))
+	copy(rewards,"Sa unang pagtataya, 3 bituin sa %s%% pataas, 2 mula %s%% hanggang mas mababa sa %s%%, at 1 sa mas mababa sa %s%%." % [
+		Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT, Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT],16)
+	copy(rewards,"%s XP sa unang pagkumpleto ng bawat pagbasa at bawat may-markang pagtataya. Madaragdag ang gantimpala kapag nakumpirma ang tala." % Progression.XP_PER_COMPLETION,16)
 	var readings := section("Pagbasa","lessons")
 	var assessments := section("Unang pagtataya","progress")
 	var practices := section("Pagsasanay","games")
@@ -393,7 +405,11 @@ func gallery() -> void:
 			var ready: bool = item.content.get("kind","lesson") == "game" or w.reading_for(item.id).complete
 			var title: String = "Pili-salita" if entry.legacy else str(w.activity_ui.NAMES.get(a.mode,a.mode))
 			var detail: String = str(item.content.title)+"\n"+("Pagsasanay · Walang marka" if index == 1 else "Unang pagtataya")
-			detail += "\n"+("Handa nang sagutan" if ready else "Tapusin muna ang pagbasa")
+			var prerequisite := Progression.locked_prerequisite(w.data, item.id)
+			if not prerequisite.is_empty():
+				detail += "\nNaka-lock · " + Progression.lock_text(prerequisite)
+			else:
+				detail += "\n"+("Handa nang sagutan" if ready else "Tapusin muna ang pagbasa")
 			if not entry.legacy and a.mode == "time_attack":
 				detail += "\n20 segundo bawat tanong"
 			var target := game_tile(title,detail,func():
@@ -431,12 +447,9 @@ func game_tile(title: String, detail: String, action: Callable, parent: Node) ->
 
 func activity_result(activity) -> void:
 	var record: Dictionary = activity.record
-	var total := 0
-	for answer in record.get("answers",[]):
-		total += int(answer.get("total",1))
 	var detail := "Natapos ang pagsasanay · walang marka"
 	if record.get("kind") == "assessment":
-		detail = Presentation.score_text(int(record.get("score",0)),total)+" · unang pagtataya"
+		detail = assessment_result(record)
 	result_heading("Isang hakbang ang natapos mo!",detail)
 	w.button("Tingnan ang progreso",func(): w.navigate(3))
 	disclosure("Balikan ang sagot at paliwanag","ActivityReview_"+str(record.get("id","")),func():
@@ -453,8 +466,15 @@ func activity_result(activity) -> void:
 			w.render(),true)
 	w.button("Magsanay muli · walang bagong marka",func(): activity.start(true),true)
 
+func assessment_result(record: Dictionary) -> String:
+	var detail := Presentation.score_text(int(record.get("score",0)),Progression.points_possible(record)) + " · unang pagtataya"
+	var stars := Progression.stars_for(record)
+	if stars > 0:
+		detail += "\n%s sa 3 bituin" % stars
+	return detail
+
 func legacy_result() -> void:
-	result_heading("Isang hakbang ang natapos mo!",Presentation.score_text(int(w.attempt.get("score",0)),int(w.attempt.get("total",0)))+" · unang pagtataya")
+	result_heading("Isang hakbang ang natapos mo!",assessment_result(w.attempt))
 	w.button("Tingnan ang progreso",func(): w.navigate(3))
 	disclosure("Balikan ang sagot at paliwanag","LegacyReview_"+str(w.attempt.get("id","")),func():
 		for i in range(w.attempt.get("answers",[]).size()):

@@ -78,8 +78,12 @@ func lock() -> void:
 func clear() -> bool:
 	return vault.clearLearning(partition)
 
+const Progression = preload("res://scripts/StudentProgression.gd")
+
 func view() -> Dictionary:
 	var data: Dictionary = state.workspace.duplicate(true)
+	# Queued rereading can mark a confirmed row pending. Keep its earned XP.
+	data._confirmed_rewards = Progression.totals(state.workspace)
 	var lessons: Array = []
 	for header in data.get("lessons", []):
 		var cached: Dictionary = state.downloads.get(header.id, {})
@@ -122,6 +126,9 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 	for item in data.get("lessons", []):
 		if item.id == body.lesson_id:
 			lesson = item
+	var prerequisite := Progression.locked_prerequisite(data, body.lesson_id)
+	if not prerequisite.is_empty():
+		return failure("lesson_locked", Progression.lock_text(prerequisite))
 	if lesson.is_empty() or lesson.get("_unavailable", false):
 		return failure("offline_unavailable", "Kailangan munang ma-download ang aralin habang online.")
 	var action: String = body.action
@@ -250,6 +257,7 @@ func _synchronize(send: Callable) -> Dictionary:
 				blocked.conflicts.append("May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server. " + str(result.error.get("message", "")))
 				if not commit(blocked):
 					return failure("offline_storage", download_error)
+				results[entry.body.operation_id] = result
 				continue
 			return result
 		var next := state.duplicate(true)
@@ -259,17 +267,7 @@ func _synchronize(send: Callable) -> Dictionary:
 			if not record.is_empty():
 				next.bindings[local_id] = record.id
 		# Keep the last confirmed snapshot current even when a later queued write fails.
-		for key in ["reading", "attempt", "activity_attempt"]:
-			if result.has(key):
-				var collection: String = {"reading":"reading","attempt":"attempts","activity_attempt":"activity_attempts"}[key]
-				var rows: Array = next.workspace.get_or_add(collection, [])
-				var found := false
-				for i in range(rows.size()):
-					if (key != "activity_attempt" and rows[i].lesson_id == entry.body.lesson_id) or (key == "activity_attempt" and rows[i].id == result[key].id):
-						rows[i] = result[key].duplicate(true)
-						found = true
-				if not found:
-					rows.append(result[key].duplicate(true))
+		Progression.merge_confirmed_records(next.workspace, result)
 		results[entry.body.operation_id] = result
 		next.queue.remove_at(queue_index)
 		if not commit(next):

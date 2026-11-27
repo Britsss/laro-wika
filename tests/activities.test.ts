@@ -112,7 +112,13 @@ test('legacy Pili-salita replay adapts privately and never changes its historica
  const lid=crypto.randomUUID();
  const legacy={title:'Legacy compatibility',description:'Fictional migration compatibility',pages:[{text:'Nagtulungan ang mga bata.'}],glossary:[],questions:[{prompt:'Ano ang ginawa?',choices:['Nagtulungan','Natulog','Naglakad'],correct:0,explanation:'Nagtulungan ang mga bata.'}]};
  const c=(t:string,action:string,extra={})=>call(t,{...op(action,extra),lesson_id:lid});
- await c(f.teacherToken,'save_draft',{version:0,content:legacy});await c(f.teacherToken,'publish',{version:1});await c(token,'reading',{page:0,complete:true});
+ await c(f.teacherToken,'save_draft',{version:0,content:legacy});
+ await c(f.teacherToken,'publish',{version:1});
+ for (const publication of (await c(token,'workspace')).lessons) {
+  if (publication.content.kind === 'game') continue;
+  await call(token,{...op('reading',{page:publication.content.pages.length-1,complete:true}),lesson_id:publication.id});
+  if (publication.id === lid) break;
+ }
  await assert.rejects(()=>c(token,'start_activity',{activity_id:'legacy-pili',practice:true}));
  await c(token,'start_attempt');await c(token,'answer',{index:0,choice:2});
  const historical=await f.services.store.one('lw_attempts',{student_id:studentId,lesson_id:lid});

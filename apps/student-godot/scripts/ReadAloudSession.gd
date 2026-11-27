@@ -44,7 +44,6 @@ func configure_answer(key: String) -> void:
 	dictating_answer = true
 
 func awaiting_android_permission() -> bool:
-	# Android can pause for its permission dialog. The plugin cancels on Activity stop.
 	return OS.get_name() == "Android" and state == "permission"
 
 func request_start(workspace: Control, view: Control) -> void:
@@ -54,7 +53,7 @@ func request_start(workspace: Control, view: Control) -> void:
 		start()
 		return
 	var key := context
-	workspace.popup("Bago gamitin ang mikropono", "Maaaring ipadala ng speech service ng device ang iyong boses para iproseso online. May sarili itong patakaran sa pagproseso. Hindi iniimbak ng Laro’t Wika ang audio. Sa laro, ang sagot lamang na kinumpirma mo ang itatala.", func():
+	workspace.popup("Bago gamitin ang mikropono", "Dito mismo sa device pinoproseso ang iyong boses. Hindi iniimbak ng Laro’t Wika ang audio. Sa laro, ang sagot lamang na kinumpirma mo ang itatala.", func():
 		if is_instance_valid(view) and view.is_inside_tree() and context == key:
 			disclosed = true
 			if not workspace.busy and workspace.pending.is_empty():
@@ -74,8 +73,7 @@ func start() -> void:
 func stop() -> void:
 	if state != "listening":
 		return
-	state = "processing"
-	changed.emit()
+	_on_state(request_id, "processing")
 	adapter.stop(request_id)
 
 func cancel() -> void:
@@ -104,7 +102,13 @@ func select_passage(value: int) -> void:
 func _on_state(id: int, value: String) -> void:
 	if id != request_id or not active() or value not in ["permission", "preparing", "listening", "processing"]:
 		return
+	if state == value:
+		return
 	state = value
+	var grace_ms := 60000 if value == "permission" else 35000
+	if value == "processing" and OS.get_name() == "Android":
+		grace_ms = 90000
+	deadline = Time.get_ticks_msec() + grace_ms
 	changed.emit()
 
 func _on_result(id: int, value: String) -> void:
@@ -133,7 +137,11 @@ func _process(_delta: float) -> void:
 		_on_error(old, "timeout")
 		_next_request()
 
-# Keep a user-started recognizer alive through Android activity pause/recognizer handoff.
+func _notification(what: int) -> void:
+	var desktop_background := OS.get_name() == "Windows" and what == NOTIFICATION_APPLICATION_FOCUS_OUT
+	var paused := what == NOTIFICATION_APPLICATION_PAUSED and not awaiting_android_permission()
+	if (desktop_background or paused) and active():
+		cancel()
 
 func _exit_tree() -> void:
 	cancel()

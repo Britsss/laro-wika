@@ -133,9 +133,11 @@ func workspace_checks() -> void:
 	keyboard._set_test_height(300)
 	await show_field(workspace.edit_fields.class_name, workspace.shell.scroll, "class name is visible")
 	check(not workspace.shell.tabs.is_visible_in_tree(), "teacher tabs are hidden while editing")
+	check(workspace.shell.compact_header.visible and not workspace.shell.desk_heading.visible and not workspace.shell.header.visible, "only the compact teacher header appears while editing")
 	keyboard._set_test_height(0)
 	await settle()
 	check(workspace.shell.tabs.is_visible_in_tree(), "teacher tabs return on dismissal")
+	check(workspace.shell.desk_heading.visible and not workspace.shell.compact_header.visible and not workspace.shell.header.visible, "only the desk heading returns on dismissal")
 
 	workspace.editor = {"id":"keyboard-lesson","version":0,"content":{"title":"Sample lesson","description":"Sample text","pages":[{"text":"Fictional passage\n".repeat(35)}],"glossary":[],"questions":[],"activities":[]}}
 	workspace.route = "editor"
@@ -179,6 +181,7 @@ func workspace_checks() -> void:
 	await show_field(workspace.edit_fields.display_name, workspace.shell.scroll, "student profile name is visible")
 	check(not workspace.shell.tabs.is_visible_in_tree(), "student tabs are hidden while editing")
 	workspace.selected_class = {"id":"keyboard-class","name":"Fictional class","active":true}
+	workspace.lesson = {"id":"keyboard-lesson","content":{"title":"Sample lesson"}}
 	workspace.activity_ui.activity = {"id":"keyboard-game","mode":"typed_answer","items":[{"prompt":"Isulat ang salita"}]}
 	workspace.activity_ui.record = {"id":"keyboard-record","kind":"practice","state":"active","answers":[]}
 	workspace.route = "activity_play"

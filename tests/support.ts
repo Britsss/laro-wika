@@ -9,7 +9,13 @@ export const classId = '33333333-3333-4333-8333-333333333333';
 export const otherClassId = '44444444-4444-4444-8444-444444444444';
 export const secret = 'fictional-test-only-secret-not-for-hosted-use-2026';
 function identifier(input: string) { if (!/^[a-z_]+$/.test(input)) throw new Error('Invalid SQL identifier'); return '"' + input + '"'; }
-export async function createFixture(entryMigration = true, achievementsMigration = true, temporaryPasswordMigration = true) {
+export async function applyReportDatesMigration(db: PGlite) {
+  await db.exec(await readFile(new URL('../supabase/migrations/20261127141159_ulat_result_dates.sql', import.meta.url), 'utf8'));
+}
+export async function applyLessonSequenceMigration(db: PGlite) {
+  await db.exec(await readFile(new URL('../supabase/migrations/20261127144852_lesson_sequence.sql', import.meta.url), 'utf8'));
+}
+export async function createFixture(entryMigration = true, achievementsMigration = true, temporaryPasswordMigration = true, reportDatesMigration = true, lessonSequenceMigration = true) {
   const db = new PGlite();
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth;
@@ -29,6 +35,8 @@ export async function createFixture(entryMigration = true, achievementsMigration
     await db.exec(await readFile(new URL('../supabase/migrations/20261111031357_native_accounts_standalone_games.sql', import.meta.url), 'utf8'));
   }
   if (temporaryPasswordMigration) await db.exec(await readFile(new URL('../supabase/migrations/20261113035138_shorter_temporary_passwords.sql', import.meta.url), 'utf8'));
+  if (entryMigration && achievementsMigration && reportDatesMigration) await applyReportDatesMigration(db);
+  if (entryMigration && achievementsMigration && lessonSequenceMigration) await applyLessonSequenceMigration(db);
   const where = (filters: RecordData) => {
     const entries = Object.entries(filters);
     return { sql: entries.length ? ' where ' + entries.map(([k, v], i) => `${identifier(k)} is not distinct from $${i + 1}`).join(' and ') : '', values: entries.map(x => x[1]) };
@@ -51,6 +59,7 @@ export async function createFixture(entryMigration = true, achievementsMigration
         if (message.includes('duplicate key')) throw new AppError(409, 'duplicate', 'Duplicate key.');
         if (message.includes('credentials_unavailable')) throw new AppError(409, 'credentials_unavailable', 'Credentials have already been retrieved.');
         if (message.includes('operation_conflict')) throw new AppError(409, 'operation_conflict', 'Operation conflict.');
+        if (message === 'lesson_locked') throw new AppError(409, 'lesson_locked', 'Tapusin muna ang pagbasa sa naunang aralin.');
         if (message.includes('not_owned')) throw new AppError(403, 'not_allowed', 'This class belongs to a different teacher.');
         throw e;
       }

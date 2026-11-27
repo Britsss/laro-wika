@@ -127,6 +127,10 @@ func run() -> void:
 	await backend.load_profile()
 	await ws.open(false)
 	var lesson: Dictionary = ws.data.lessons.filter(func(x): return x.id == lesson_id)[0]
+	for predecessor in ws.data.lessons:
+		if predecessor.id == lesson_id:
+			break
+		check((await ws.write({"action":"reading","lesson_id":predecessor.id,"page":predecessor.content.pages.size()-1,"complete":true})).get("reading",{}).get("complete",false),"finish preceding reading")
 	result = await ws.write({"action":"reading","lesson_id":lesson_id,"page":0,"complete":true})
 	check(result.get("reading",{}).get("complete",false),"reading prerequisite completed")
 	await ws.refresh()

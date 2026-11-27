@@ -24,5 +24,7 @@ func _teacher_transport(payload: Dictionary) -> Dictionary:
 		return {"classes":fake_classes.duplicate(true)}
 	var lesson_item := {"id":"lesson-" + str(payload.class_id), "version":1, "published":true, "content":fake_content.duplicate(true)}
 	if payload.action == "report":
+		if not payload.has("lesson_id"):
+			return {"topics":[], "publications":[], "topic_summaries":[]}
 		return {"lesson":lesson_item, "students":[]}
 	return {"students":fake_students.duplicate(true), "lessons":[lesson_item], "drafts":[lesson_item], "fixture_version":version, "fixture_class":payload.class_id}

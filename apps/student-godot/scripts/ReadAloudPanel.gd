@@ -73,18 +73,12 @@ func _exit_tree() -> void:
 				workspace.target_buttons.erase(child)
 
 static func error_message(code: String) -> String:
-	var details := code.split(":", false, 1)
-	var reason: String = details[0] if not details.is_empty() else code
 	return {
 		"permission":"Hindi pinayagan ang mikropono. Payagan ito sa Settings ng app at subukan muli.",
-		"unsupported_language":"Hindi suportado ng speech service ang Filipino. Suriin ang mga wika ng service sa Settings.",
-		"language_unavailable":"Hindi pa handa ang Filipino sa speech service. Suriin ang koneksiyon at mga wika sa Settings.",
-		"unavailable":"Walang magagamit na speech service. Maaari ka pa ring magbasa.",
+		"unavailable":"Hindi magagamit ang pagkilala sa boses sa device na ito.",
 		"silence":"Walang malinaw na salitang narinig. Lumapit sa mikropono at subukan muli.",
-		"network":"Hindi makakonekta ang speech service. Suriin ang internet at subukan muli.",
-		"audio":"Hindi mabasa ang mikropono. Suriin ang pahintulot at koneksiyon ng mikropono, saka subukan muli.",
-		"recognizer":"Nagkaproblema ang speech service. Isara ang ibang gumagamit ng mikropono at subukan muli.",
-		"timeout":"Natapos ang 30 segundo. Subukan muli gamit ang maikling sipi.",
-		"busy":"Abala ang speech service. Maghintay sandali at subukan muli.",
-		"cancelled":"Kinansela ang pakikinig. Maaari mong subukan muli.",
-	}.get(reason, "Hindi makilala ang boses ngayon (" + code + "). Suriin ang mikropono at subukan muli.")
+		"audio":"Hindi mabasa ang mikropono. Suriin ang koneksiyon at pahintulot ng mikropono sa Settings, saka subukan muli.",
+		"recognizer":"Nagkaproblema sa pagkilala sa boses. Subukan muli.",
+		"timeout":"Natagalan ang pagkilala sa boses. Subukan muli gamit ang maikling sipi.",
+		"busy":"May boses pang pinoproseso. Maghintay sandali at subukan muli.",
+	}.get(code, "Hindi makilala ang boses ngayon. Suriin ang mikropono at subukan muli.")

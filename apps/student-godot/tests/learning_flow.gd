@@ -56,6 +56,7 @@ func run() -> void:
 	await capture("teacher-home-480")
 	ws.new_draft()
 	ws.edit_fields.title.text = "Araling isinulat sa Godot"
+	ws.edit_fields.topic.text = "Pang-uri"
 	ws.edit_fields.description.text = "Kathang-isip na pagsubok ng buong daloy."
 	ws.edit_fields.page_0.text = "Nagtulungan sina Maya at Luis sa hardin."
 	ws.collect_editor()
@@ -140,7 +141,22 @@ func run() -> void:
 	DisplayServer.window_set_size(Vector2i(480,854))
 	await settle()
 	var item: Dictionary = ws.data.lessons.filter(func(l):return l.id==authored_id)[0]
+	ws.navigate(1)
+	var locked_row: Button = ws.find_child("HomeLesson3", true, false)
+	check(is_instance_valid(locked_row) and "Naka-lock" in locked_row.accessibility_name and "Ang liham ni Lolo" in locked_row.accessibility_name, "locked row names the prerequisite")
 	ws.open_lesson(item,true)
+	check(ws.route == "lessons","locked lesson cannot open")
+	for predecessor in ws.data.lessons:
+		if predecessor.id == item.id:
+			break
+		check((await ws.write({"action":"reading","lesson_id":predecessor.id,"page":predecessor.content.pages.size()-1,"complete":true})).get("reading",{}).get("complete",false),"finish preceding reading")
+	ws.route = "home"
+	ws.tab = 0
+	ws.render()
+	var next_reading: Button = ws.find_child("HomePrimaryAction",true,false)
+	check(next_reading.text.begins_with("Simulan ang pagbasa"),"Home prioritizes newly unlocked reading")
+	next_reading.pressed.emit()
+	check(ws.route == "reader" and ws.lesson.id == item.id,"Home opens the newly unlocked lesson")
 	await capture("reader-480")
 	ws.large_text = true
 	ws.render()
@@ -150,8 +166,7 @@ func run() -> void:
 	await ws.complete_reading()
 	check(ws.reading_for(authored_id).complete,"reading completion confirmed")
 	check(ws.data.achievements.any(func(a): return a.achievement_id == "reading_1"),"confirmed reading awards first badge")
-	# Focus the published lesson under test; the untouched fixture stories
-	# otherwise precede it in Home's next-action order.
+	# Isolate the completed lesson to exercise Home's optional game action.
 	var home_lessons: Array = ws.data.lessons
 	ws.data.lessons = [item]
 	ws.route = "home"
@@ -169,14 +184,20 @@ func run() -> void:
 	check(ws.attempt.complete and ws.attempt.score==0,"server records incorrect first answer as zero")
 	check(ws.achievement_notices.any(func(a): return a.achievement_id == "activity_1"),"zero score earns completion badge")
 	check(ws.attempt.answers[0].correct_choice==1,"server feedback returns correct answer after commitment")
-	check(ws.target_buttons[0].disabled,"committed answer tiles remain locked")
+	var answer_choices: Array = ws.lesson.content.questions[0].choices
+	var answer_tiles: Array = ws.target_buttons.filter(func(target):
+		return answer_choices.any(func(choice): return target.text.ends_with(choice)))
+	check(answer_tiles.size() == 3 and answer_tiles.all(func(target): return target.disabled),"committed answer tiles remain locked")
 	await capture("feedback-480")
 	ws.route = "review"
 	ws.render()
 	await capture("result-480")
+	check(find_label_text(ws.body,"1 sa 3 bituin"),"confirmed assessment result shows earned stars")
 	ws.navigate(3)
 	await settle()
 	await capture("progress-480")
+	check(find_label_text(ws.body,"1 bituin · 40 XP"),"progress includes three readings and one scored assessment")
+	check(find_label_text(ws.body,"90% pataas") and find_label_text(ws.body,"70%") and find_label_text(ws.body,"10 XP sa unang"),"progress explains the star thresholds and XP award")
 	# Known connection loss keeps the same immutable write for reconciliation.
 	var read_only: Dictionary = ws.data.lessons.filter(func(l):return l.id==read_id)[0]
 	ws.open_lesson(read_only,true)
@@ -223,7 +244,44 @@ func run() -> void:
 	await ws.load_report(item)
 	check(ws.report.students[0].attempt.score==0,"teacher report agrees with student score")
 	check(ws.report.students[0].achievements.size()==3,"teacher sees cumulative class achievements")
+	var stamp: String = ws.report.students[0].attempt.recorded_at
+	var recorded_day := Time.get_date_string_from_unix_time(int(Time.get_unix_time_from_datetime_string(stamp.substr(0, 19))) + 8 * 3600)
 	await capture("teacher-report-480")
+	await ws.navigate(-1)
+	var topic_filter := ws.find_child("ReportTopic", true, false) as OptionButton
+	check(is_instance_valid(topic_filter), "Ulat opens the class overview")
+	check(ws.body.find_children("*","Label",true,false).any(func(l): return l.text == "0.0% mula sa 1 pagtataya"), "Ulat shows the weak-topic score and attempt count")
+	await capture("teacher-ulat-overview-480")
+	var filter_toggle := ws.find_child("ReportFilterToggle", true, false) as Button
+	filter_toggle.pressed.emit()
+	check(topic_filter.is_visible_in_tree(), "Ulat opens the accessible date and topic controls")
+	await capture("teacher-ulat-filters-480")
+	var apply_filter: Button = ws.target_buttons.filter(func(b): return b.text == "Ilapat ang salaan")[0]
+	var from_field: LineEdit = ws.edit_fields.ReportDateFrom
+	from_field.text = "2026-02-29"
+	apply_filter.pressed.emit()
+	check(from_field.has_focus() and ws.report_date_from.is_empty(), "invalid date returns focus to the field and keeps the applied range")
+	for index in range(topic_filter.item_count):
+		if topic_filter.get_item_text(index) == "Pang-uri":
+			topic_filter.select(index)
+	from_field.text = recorded_day
+	ws.edit_fields.ReportDateTo.text = recorded_day
+	apply_filter.pressed.emit()
+	while not ws._teacher_report_loading.is_empty():
+		await process_frame
+	await settle()
+	check(ws.report_topic == "pang-uri" and ws.report.publications.size() == 1, "combined topic and date filters narrow the list")
+	await ws.load_report(item)
+	check(ws._teacher_report_request.date_from == recorded_day and ws.report.students[0].attempt.score == 0, "filtered drill-down carries the range and the zero score")
+	await ws.navigate(-1)
+	check(ws.report_topic == "pang-uri" and ws.edit_fields.ReportDateFrom.text == recorded_day, "Back restores filters and the class overview")
+	(ws.find_child("ReportFilterToggle", true, false) as Button).pressed.emit()
+	var clear_filter: Button = ws.target_buttons.filter(func(b): return b.text == "I-clear ang salaan")[0]
+	clear_filter.pressed.emit()
+	while not ws._teacher_report_loading.is_empty():
+		await process_frame
+	await settle()
+	check(ws.report_topic.is_empty() and ws.report_date_from.is_empty() and ws.report.publications.size() > 1, "clearing filters restores the all-time overview")
 	for size in [Vector2i(320,854),Vector2i(390,844),Vector2i(480,854),Vector2i(720,1280),Vector2i(320,500),Vector2i(1200,800)]:
 		DisplayServer.window_set_size(size)
 		await settle()
@@ -241,9 +299,9 @@ func run() -> void:
 	backend.profile.display_name = "Napakahabang Pangalan ng Gurong Gumagabay sa Pagkatuto"
 	ws.render()
 	await capture("long-name-480")
-	# Teacher Home keeps the greeting inside its responsive centered rail.
-	var greeting: Control = ws.shell.header.find_child("HomeGreeting", true, false)
-	check(greeting != null and ws.shell.header.get_global_rect().encloses(greeting.get_global_rect()),"long header grows to fit name")
+	var heading: Control = ws.shell.desk_heading
+	var name_labels := heading.find_children("*", "Label", true, false).filter(func(text): return text.text == backend.profile.display_name)
+	check(name_labels.size() == 1 and heading.get_global_rect().encloses(name_labels[0].get_global_rect()), "long header grows to fit the visible name")
 	ws.navigate(4)
 	await settle()
 	await capture("teacher-profile-480")
@@ -255,3 +313,10 @@ func run() -> void:
 	file.store_string(JSON.stringify(result,"  "))
 	print(JSON.stringify(result))
 	quit(0 if failures.is_empty() else 1)
+
+
+func find_label_text(parent: Node, value: String) -> bool:
+	for label in parent.find_children("*", "Label", true, false):
+		if value in label.text:
+			return true
+	return false

@@ -133,8 +133,11 @@ func run() -> void:
 	ws.route = "reports"
 	ws.render()
 	check(ws.find_child("TeacherReportProgress",true,false).value == 0,"missing reading remains zero completed, no assessment invented")
+	var overview := {"topics":[], "publications":[], "topic_summaries":[]}
+	var overview_payload: Dictionary = ws._teacher_report_payload({})
+	ws.teacher_data.entries[ws.teacher_data.key(overview_payload)] = {"payload":overview_payload, "time":Time.get_ticks_msec(), "value":overview}
 	ws.system_back()
-	check(ws.route == "reports" and ws.report.is_empty() and ws._teacher_report_request.is_empty(), "Back opens the report picker")
+	check(ws.route == "reports" and ws.report == overview and not ws._teacher_report_request.has("lesson_id"), "Back opens the class report overview")
 	ws.route = "account_review"
 	ws.render()
 	ws.navigate(-1)

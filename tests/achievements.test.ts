@@ -6,9 +6,9 @@ import { accountAction, studentAction } from '../supabase/functions/_shared/serv
 import { learningAction } from '../supabase/functions/_shared/learning.ts';
 
 type Fixture = Awaited<ReturnType<typeof createFixture>>;
-async function learner(f: Fixture, username: string) {
+async function learner(f: Fixture, username: string, classroom = classId) {
  const operation_id = crypto.randomUUID();
- await accountAction(f.services,f.teacherToken,{action:'prepare_roster',class_id:classId,operation_id,rows:[{username,first_name:'Fictional',last_name:'Learner'}]});
+ await accountAction(f.services,f.teacherToken,{action:'prepare_roster',class_id:classroom,operation_id,rows:[{username,first_name:'Fictional',last_name:'Learner'}]});
  await accountAction(f.services,f.teacherToken,{action:'process_roster',operation_id});
  const handoff = await accountAction(f.services,f.teacherToken,{action:'take_credentials',operation_id});
  const login = await studentAction(f.services,'',{action:'login',username,password:handoff.credentials[0].temporary_password},username);
@@ -17,10 +17,10 @@ async function learner(f: Fixture, username: string) {
  return { id:row.id as string, authId:row.auth_user_id as string, token:login.session.access_token as string };
 }
 const lesson = {title:'Fictional badge lesson',description:'',pages:[{text:'Bumasa tayo.'}],glossary:[],questions:[{prompt:'Piliin ang A.',choices:['A','B','C'],correct:0,explanation:'A ang sagot.'}]};
-async function publish(f: Fixture, questions = lesson.questions) {
+async function publish(f: Fixture, questions = lesson.questions, classroom = classId) {
  const lesson_id = crypto.randomUUID();
  for (const body of [{action:'save_draft',version:0,content:{...lesson,questions}},{action:'publish',version:1}]) {
-  await learningAction(f.services,f.teacherToken,{...body,class_id:classId,lesson_id,operation_id:crypto.randomUUID()});
+  await learningAction(f.services,f.teacherToken,{...body,class_id:classroom,lesson_id,operation_id:crypto.randomUUID()});
  }
  return lesson_id;
 }
@@ -60,8 +60,9 @@ test('all six milestones count distinct completions and accept zero scores',asyn
 });
 
 test('reading-only, competing completion requests and class-scoped counts',async () => {
- const second = await learner(f,'badge.second');
- const id = await publish(f,[]);
+ const {class: secondClass} = await accountAction(f.services,f.teacherToken,{action:'create_class',name:'Reading-only class',operation_id:crypto.randomUUID()});
+ const second = await learner(f,'badge.second',secondClass.id);
+ const id = await publish(f,[],secondClass.id);
  const op = request('reading',id,{page:0,complete:true});
  const results = await Promise.all([learningAction(f.services,second.token,op),learningAction(f.services,second.token,request('reading',id,{page:0,complete:true}))]);
  assert.equal(results.reduce((n,r)=>n+r.new_achievements.length,0),1);
@@ -72,12 +73,12 @@ test('reading-only, competing completion requests and class-scoped counts',async
  await f.services.store.update('lw_lessons',{id},{class_id:otherClassId});
  assert.deepEqual((await learningAction(f.services,second.token,{action:'workspace'})).achievement_counts,{reading:0,activity:0});
  assert.equal((await learningAction(f.services,second.token,{action:'workspace'})).achievements.length,1,'earned badges remain');
- await f.services.store.update('lw_lessons',{id},{class_id:classId});
+ await f.services.store.update('lw_lessons',{id},{class_id:secondClass.id});
 });
 
 test('award, progress and receipt roll back together on failure',async () => {
  const third = await learner(f,'badge.rollback');
- const id = await publish(f,[]);
+ const id = ids[0];
  const op = request('reading',id,{page:0,complete:true});
  await f.db.exec(`create function public.fail_badge_receipt() returns trigger language plpgsql as $$ begin raise exception 'fixture receipt failure'; end; $$;
  create trigger fixture_receipt_failure before insert on public.lw_learning_operations for each row execute function public.fail_badge_receipt();`);

@@ -52,6 +52,7 @@ export function supabaseServices(url: string, publishable: string, secretKey: st
     if (error.message?.includes('operation_conflict')) throw new AppError(409, 'operation_conflict', 'This request ID belongs to different details.');
     if (error.message?.includes('credentials_unavailable')) throw new AppError(409, 'credentials_unavailable', 'These credentials were already retrieved. Reset the password if the handoff was lost.');
     if (error.message?.includes('account_busy')) throw new AppError(409, 'account_busy', 'A password operation is still in progress. Wait two minutes before retrying the same request.');
+    if (error.message === 'lesson_locked') throw new AppError(409, 'lesson_locked', 'Tapusin muna ang pagbasa sa naunang aralin.');
     if (error.message?.includes('not_owned')) throw new AppError(403, 'not_allowed', 'This account cannot access that request.');
     throw new AppError(503, 'provider', 'The account service could not confirm this request. Check its status before retrying.');
   }
@@ -60,7 +61,25 @@ export function supabaseServices(url: string, publishable: string, secretKey: st
     return builder;
   }
   const store: Store = {
-    many: async (table, filters = {}) => { const { data, error } = await filtered(admin.from(table).select('*'), filters); if (error) providerError(error); return data; },
+    many: async (table, filters = {}, pageKey) => {
+      const query = () => filtered(admin.from(table).select('*'), filters);
+      if (!pageKey) {
+        const { data, error } = await query();
+        if (error) providerError(error);
+        return data;
+      }
+      const rows: RecordData[] = [];
+      const pageSize = 500;
+      let cursor: string | undefined;
+      for (;;) {
+        const page = query().order(pageKey).limit(pageSize);
+        const { data, error } = await (cursor === undefined ? page : page.gt(pageKey, cursor));
+        if (error) providerError(error);
+        rows.push(...data);
+        if (data.length < pageSize) return rows;
+        cursor = data[data.length - 1][pageKey];
+      }
+    },
     one: async (table, filters) => { const { data, error } = await filtered(admin.from(table).select('*'), filters).limit(1).maybeSingle(); if (error) providerError(error); return data; },
     insert: async (table, row) => { const { data, error } = await admin.from(table).insert(row).select('*').single(); if (error) providerError(error); return data!; },
     update: async (table, filters, values) => { const { error } = await filtered(admin.from(table).update(values), filters); if (error) providerError(error); },

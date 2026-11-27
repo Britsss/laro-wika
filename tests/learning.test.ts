@@ -1,14 +1,14 @@
 import { before, after, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createFixture, classId, otherClassId, teacherId } from './support.ts';
+import { applyReportDatesMigration, createFixture, classId, otherClassId, teacherId, secret } from './support.ts';
 import { accountAction, studentAction } from '../supabase/functions/_shared/service.ts';
 import { learningAction } from '../supabase/functions/_shared/learning.ts';
 import { validateLesson } from '../supabase/functions/_shared/learning-contracts.ts';
-import { handler } from '../supabase/functions/_shared/http.ts';
+import { handler, supabaseServices } from '../supabase/functions/_shared/http.ts';
 let f: Awaited<ReturnType<typeof createFixture>>;
 let studentToken = '', studentId = '';
 const lessonId = crypto.randomUUID(), readingOnlyId = crypto.randomUUID();
-const content = { title: 'Bayanihan sa hardin', description: 'Fictional verification lesson', pages: [{ text: 'Nagtulungan ang mga bata.' }, { text: 'Lumago ang hardin.' }], glossary: [{ word: 'bayanihan', meaning: 'Pagtutulungan' }], questions: [{ prompt: 'Ano ang bayanihan?', choices: ['Pagtutulungan', 'Pag-iisa', 'Pagtulog'], correct: 0, explanation: 'Ang bayanihan ay pagtutulungan.' }, { prompt: 'Ano ang lumago?', choices: ['Bahay', 'Hardin', 'Daan'], correct: 1, explanation: 'Lumago ang hardin sa kuwento.' }] };
+const content = { title: 'Bayanihan sa hardin', topic: 'Pang-uri at pang-abay', description: 'Fictional verification lesson', pages: [{ text: 'Nagtulungan ang mga bata.' }, { text: 'Lumago ang hardin.' }], glossary: [{ word: 'bayanihan', meaning: 'Pagtutulungan' }], questions: [{ prompt: 'Ano ang bayanihan?', choices: ['Pagtutulungan', 'Pag-iisa', 'Pagtulog'], correct: 0, explanation: 'Ang bayanihan ay pagtutulungan.' }, { prompt: 'Ano ang lumago?', choices: ['Bahay', 'Hardin', 'Daan'], correct: 1, explanation: 'Lumago ang hardin sa kuwento.' }] };
 const call = (token: string, body: any) => learningAction(f.services, token, { class_id: classId, ...body });
 const write = (action: string, id = lessonId, extra = {}) => ({ action, lesson_id: id, operation_id: crypto.randomUUID(), ...extra });
 before(async () => {
@@ -66,15 +66,21 @@ test('publication is atomic, immutable and never exposes answer keys', async () 
 });
 
 test('bookmarks persist, reading-only completes without assessment, completion never regresses', async () => {
- await call(f.teacherToken,write('save_draft',readingOnlyId,{version:0,content:{...content,questions:[]}}));
+ await call(f.teacherToken,write('save_draft',readingOnlyId,{version:0,content:{...content,title:'Ang liham',topic:undefined,questions:[]}}));
  await call(f.teacherToken,write('publish',readingOnlyId,{version:1}));
+ const skipped = write('reading',readingOnlyId,{page:1,complete:true});
+ await assert.rejects(() => call(studentToken,skipped),{code:'lesson_locked'});
+ assert.equal((await call(studentToken,{action:'operation_status',operation_id:skipped.operation_id})).confirmed,false);
  await assert.rejects(() => call(studentToken,write('reading',lessonId,{page:0,complete:true})));
  await call(studentToken,write('reading',lessonId,{page:1,complete:false}));
+ await assert.rejects(() => call(studentToken,skipped),{code:'lesson_locked'});
  let ws = await call(studentToken,{action:'workspace'});
  assert.equal(ws.reading[0].page,1); assert.equal(ws.reading[0].complete,false);
- await call(studentToken,write('reading',lessonId,{page:1,complete:true}));
- await call(studentToken,write('reading',lessonId,{page:0,complete:false}));
- await call(studentToken,write('reading',readingOnlyId,{page:1,complete:true}));
+ const completed = await call(studentToken,write('reading',lessonId,{page:1,complete:true}));
+ const reread = await call(studentToken,write('reading',lessonId,{page:0,complete:false}));
+ assert.ok(completed.reading.completed_at);
+ assert.equal(reread.reading.completed_at,completed.reading.completed_at);
+ assert.equal((await call(studentToken,skipped)).reading.complete,true);
  ws = await call(studentToken,{action:'workspace'});
  assert.equal(ws.reading.find((r:any)=>r.lesson_id===lessonId).complete,true);
  await assert.rejects(() => call(studentToken,write('start_attempt',readingOnlyId)));
@@ -103,6 +109,56 @@ test('server commits first answers, scores, resumes one attempt and reconciles l
  assert.equal((await f.services.store.many('lw_attempts')).length,1);
 });
 
+test('Ulat groups topics and dates grade records at Philippine midnight', async () => {
+ const gameId = crypto.randomUUID();
+ const activity = { id:'match-1', title:'Pares', instructions:'Itugma ang mga salita.', mode:'matching',
+   items:[{ id:'item-1',prompt:'Itugma.',explanation:'Mga tamang pares.',left:[{id:'a',text:'A'},{id:'b',text:'B'}],right:[{id:'one',text:'Una'},{id:'two',text:'Ikalawa'}],solution:{a:'one',b:'two'} }] };
+ const game = { title:'Hanapin ang pares', description:'', topic:'  PANG-URI   AT PANG-ABAY  ', kind:'game',
+   schema_version:2, pages:[], glossary:[], questions:[], activities:[activity] };
+ const saved = await call(f.teacherToken,write('save_draft',gameId,{version:0,content:game}));
+ assert.equal(saved.draft.content.topic,'PANG-URI AT PANG-ABAY');
+ await call(f.teacherToken,write('publish',gameId,{version:1}));
+ const gameAttempt = { student_id:studentId,lesson_id:gameId,activity_id:activity.id,mode:'matching',kind:'assessment',
+   complete:true,total:1,state:'complete',answers:[{total:4}],score:4 };
+ await f.services.store.insert('lw_activity_attempts',{...gameAttempt,id:crypto.randomUUID(),updated_at:'2026-11-26T16:00:00Z',score:0});
+ await f.services.store.insert('lw_activity_attempts',{...gameAttempt,id:crypto.randomUUID(),kind:'practice',updated_at:'2026-11-27T05:00:00Z'});
+ await f.services.store.insert('lw_activity_attempts',{...gameAttempt,id:crypto.randomUUID(),kind:'practice',complete:false,score:null,updated_at:'2026-11-27T05:00:00Z'});
+ const scope = {student_id:studentId,lesson_id:lessonId};
+ const legacy = (await f.services.store.one('lw_attempts',scope))!;
+ const report = (filters = {}) => call(f.teacherToken,{action:'report',...filters});
+ await f.services.store.update('lw_attempts',{id:legacy.id},{recorded_at:null});
+ assert.equal((await report({lesson_id:lessonId})).students[0].attempt.id,legacy.id);
+ assert.equal((await report({date_from:'2026-11-01',lesson_id:lessonId})).students[0].attempt,null);
+ await f.services.store.update('lw_attempts',{id:legacy.id},{recorded_at:'2026-11-27T15:59:59Z'});
+ await f.services.store.insert('lw_activity_keys',{lesson_id:lessonId,activity_id:'mirror',content:{}});
+ await f.services.store.insert('lw_activity_attempts',{...gameAttempt,...scope,id:legacy.id,activity_id:'mirror',mode:'multiple_choice',updated_at:'2026-11-27T16:00:00Z',score:3});
+ const topic = 'pang-uri at pang-abay';
+ const period = {date_from:'2026-11-27',date_to:'2026-11-27'};
+ const overview = await report({...period,topic});
+ assert.equal(overview.publications.length,2);
+ assert.deepEqual(overview.topics.map((item:any)=>item.key),['ang liham',topic]);
+ assert.deepEqual(overview.topic_summaries.map(({attempts,average}:any)=>({attempts,average})),[{attempts:1,average:0}]);
+ const nextDay = await report({topic,date_from:'2026-11-28'});
+ assert.equal(nextDay.topic_summaries[0].attempts,1);
+ assert.equal(nextDay.topic_summaries[0].average,75);
+ const allTime = await report({topic});
+ assert.equal(allTime.topic_summaries[0].attempts,2);
+ assert.equal(allTime.topic_summaries[0].average,37.5);
+ const detail = await report({...period,lesson_id:gameId,mode:'matching',student_id:studentId,completion:'complete'});
+ assert.equal(detail.students.length,1);
+ assert.equal(detail.students[0].activity_attempts.length,3);
+ assert.equal((await report({...period,lesson_id:lessonId})).students[0].attempt,null);
+ assert.equal((await report({date_from:'2026-11-28',lesson_id:lessonId})).students[0].attempt.id,legacy.id);
+ await assert.rejects(() => report({date_from:'2026-02-29'}),{code:'report_filter'});
+ await assert.rejects(() => report({date_from:'2026-11-28',date_to:'2026-11-27'}),{code:'report_filter'});
+ assert.equal((await report({topic:'walang tugma'})).publications.length,0);
+ await assert.rejects(() => call(f.otherToken,{action:'report'}),{code:'not_allowed'});
+ await assert.rejects(() => call(studentToken,{action:'report'}),{code:'not_allowed'});
+ await f.services.store.update('lw_classes',{id:classId},{active:false});
+ try { assert.equal((await report({...period,topic})).topic_summaries[0].attempts,1); }
+ finally { await f.services.store.update('lw_classes',{id:classId},{active:true}); }
+});
+
 test('teacher reports agree with student records and keep missing results distinct from zero', async () => {
  const report = await call(f.teacherToken,{action:'report',lesson_id:lessonId});
  assert.equal(report.students[0].reading.complete,true);
@@ -117,6 +173,59 @@ test('teacher reports agree with student records and keep missing results distin
  await f.services.store.update('lw_students',{id:studentId},{password_version:2});
  await assert.rejects(() => call(studentToken,{action:'workspace'}));
  await f.services.store.update('lw_students',{id:studentId},{password_version:1});
+});
+
+test('Ulat date migration recovers historical completion without moving dates on reread', async () => {
+ const historical = await createFixture(true,true,true,false);
+ try {
+  const rosterOp = crypto.randomUUID();
+  const service = historical.services;
+  await accountAction(service,historical.teacherToken,{action:'prepare_roster',operation_id:rosterOp,class_id:classId,
+    rows:[{username:'historical.student',first_name:'Maya',last_name:'Santos'}]});
+  await accountAction(service,historical.teacherToken,{action:'process_roster',operation_id:rosterOp});
+  const credentials = await accountAction(service,historical.teacherToken,{action:'take_credentials',operation_id:rosterOp});
+  const login = await studentAction(service,'',{action:'login',username:'historical.student',
+    password:credentials.credentials[0].temporary_password},'127.0.0.1');
+  const learner = (await service.store.one('lw_students',{username_key:'historical.student'}))!;
+  await service.store.update('lw_students',{id:learner.id},{must_change_password:false,enrollment_confirmed:true});
+  const lesson = crypto.randomUUID();
+  const asTeacher = (body: any) => learningAction(service,historical.teacherToken,{class_id:classId,...body});
+  const asStudent = (body: any) => learningAction(service,login.session.access_token,body);
+  await asTeacher(write('save_draft',lesson,{version:0,content:{...content,questions:content.questions.slice(0,1)}}));
+  await asTeacher(write('publish',lesson,{version:1}));
+  const reading = write('reading',lesson,{page:1,complete:true});
+  await asStudent(reading);
+  await asStudent(write('start_attempt',lesson));
+  const answer = write('answer',lesson,{index:0,choice:0});
+  const receipt = await asStudent(answer);
+  const recorded = '2026-11-26T16:00:00Z';
+  for (const operation of [reading,answer]) {
+   await service.store.update('lw_learning_operations',{id:operation.operation_id},{created_at:recorded});
+  }
+  await asStudent(write('reading',lesson,{page:0,complete:false}));
+  await applyReportDatesMigration(historical.db);
+  await asStudent(write('reading',lesson,{page:0,complete:false}));
+  const report = await asTeacher({action:'report',lesson_id:lesson,date_from:'2026-11-27',date_to:'2026-11-27'});
+  assert.equal(report.students[0].reading.complete,true);
+  assert.equal(report.students[0].attempt.score,1);
+  assert.deepEqual(await asStudent(answer),receipt);
+ } finally { await historical.db.close(); }
+});
+
+test('report adapter reads all pages using a stable cursor', async t => {
+ const all = Array.from({length:1101},(_,index)=>({id:String(index).padStart(4,'0')}));
+ const cursors: (string | null)[] = [];
+ t.mock.method(globalThis,'fetch',async (input: RequestInfo | URL) => {
+  const url = new URL(input instanceof Request ? input.url : input);
+  const cursor = url.searchParams.get('id');
+  cursors.push(cursor);
+  assert.equal(url.searchParams.get('order'),'id.asc');
+  assert.equal(url.searchParams.get('lesson_id'),'eq.fictional-lesson');
+  return Response.json(all.filter(row => !cursor || row.id > cursor.slice(3)).slice(0,Number(url.searchParams.get('limit'))));
+ });
+ const {store} = supabaseServices('https://example.test','publishable','secret',secret);
+ assert.deepEqual(await store.many('lw_activity_attempts',{lesson_id:'fictional-lesson'},'id'),all);
+ assert.deepEqual(cursors,[null,'gt.0499','gt.0999']);
 });
 
 test('database grants block drafts, answer keys, direct score writes and learning RPC calls', async () => {

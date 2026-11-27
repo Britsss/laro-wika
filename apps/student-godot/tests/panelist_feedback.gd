@@ -143,16 +143,23 @@ func run() -> void:
 		check(ws.shell.size.x <= root.get_visible_rect().size.x+1, "result fits " + str(dimensions))
 		await capture("result-%sx%s" % [dimensions.x, dimensions.y])
 	ws.route = "profile"
-	DisplayServer.window_set_size(Vector2i(390,844))
+	DisplayServer.window_set_size(Vector2i(480,854))
 	ws.render()
+	await settle()
+	var quick_mute := ws.body.find_child("QuickMute", true, false) as Button
+	check(quick_mute.get_theme_font("font") == preload("res://scripts/Typography.gd").font("button", 2.0), "quick mute uses the oversampled button font")
+	ws.shell.scroll.scroll_vertical = int(ws.shell.scroll.get_v_scroll_bar().max_value)
 	await capture("audio-settings")
-	check(ws.body.find_child("Audio_music", true, false) != null and ws.body.find_child("QuickMute", true, false) != null, "settings and quick mute are reachable")
+	check(ws.body.find_child("Audio_music", true, false) != null and quick_mute.is_visible_in_tree(), "settings and quick mute are reachable")
 	var music_switch: Button = ws.body.find_child("Audio_music", true, false)
 	music_switch.button_pressed = true
 	check(audio.music_enabled and music_switch.text.contains("naka-on"), "music control updates state and its visible label")
-	ws.body.find_child("QuickMute", true, false).pressed.emit()
+	quick_mute.pressed.emit()
 	check(audio.muted and ws.body.find_child("Audio_muted", true, false).button_pressed, "quick mute synchronizes with settings")
-	ws.body.find_child("QuickMute", true, false).pressed.emit()
+	check(quick_mute.text == "Ibalik ang tunog" and quick_mute.accessibility_name == quick_mute.text, "muted quick action shows and announces how to restore sound")
+	await capture("audio-settings-muted")
+	quick_mute.pressed.emit()
+	check(not audio.muted and quick_mute.text == "I-mute ang lahat" and quick_mute.accessibility_name == quick_mute.text, "quick action restores sound and its original label")
 	audio.set_preference("music", false)
 	ws.route = "activity_play"
 	ws.activity_ui.record = {"id":"fictional-attempt", "kind":"assessment", "state":"active", "answers":[]}

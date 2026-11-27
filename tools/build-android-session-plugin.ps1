@@ -58,15 +58,6 @@ $properties = Get-Content -LiteralPath $gradleProperties -Raw
 if ($properties -notmatch '(?m)^org.gradle.daemon=false\s*$') { Add-Content -LiteralPath $gradleProperties -Value "`norg.gradle.daemon=false" }
 if ($properties -notmatch '(?m)^kotlin.compiler.execution.strategy=in-process\s*$') { Add-Content -LiteralPath $gradleProperties -Value 'kotlin.compiler.execution.strategy=in-process' }
 
-$native = Join-Path $repoRoot 'native\filipino-speech'
-& (Join-Path $androidBuild 'gradlew.bat') -p $native --no-daemon assembleDebug assembleRelease
-if ($LASTEXITCODE -ne 0) { throw 'Filipino speech plugin build failed.' }
-$destination = Join-Path $project 'addons\filipino_speech\bin'
-New-Item -ItemType Directory -Force -Path $destination | Out-Null
-foreach ($variant in @('debug', 'release')) {
-  Copy-Item -LiteralPath (Join-Path $native "build\outputs\aar\filipino-speech-$variant.aar") -Destination $destination -Force
-}
-
 $sessionNative = Join-Path $repoRoot 'native\secure-session'
 & (Join-Path $androidBuild 'gradlew.bat') -p $sessionNative --no-daemon assembleDebug assembleRelease
 if ($LASTEXITCODE -ne 0) { throw 'Secure session plugin build failed.' }

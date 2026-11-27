@@ -8,7 +8,8 @@ if ($Beta) {
 }
 $repoRoot = Split-Path $PSScriptRoot -Parent
 & (Join-Path $PSScriptRoot 'check-pilot-config.ps1') -AllowUnconfigured:$AllowUnconfigured
-& (Join-Path $PSScriptRoot 'build-speech-plugin.ps1')
+& (Join-Path $PSScriptRoot 'build-android-session-plugin.ps1')
+& (Join-Path $PSScriptRoot 'setup-whisper.ps1') -Android
 $godot = Join-Path $repoRoot '.tools\godot-4.7.2\Godot_v4.7.2-stable_win64_console.exe'
 $project = Join-Path $repoRoot 'apps\student-godot'
 $artifact = Join-Path $repoRoot 'build\Laro-Wika-Accounts-Debug.apk'

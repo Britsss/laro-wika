@@ -1,8 +1,9 @@
 import { AppError, requireUuid } from './contracts.ts';
 import { validateLesson } from './learning-contracts.ts';
 import { actor, type RecordData, type Services } from './service.ts';
-import { MODES, evaluateActivity, type Activity } from './activities.ts';
+import { evaluateActivity, type Activity } from './activities.ts';
 import { approvedStarters, STARTER_LESSONS } from './starter-library.ts';
+import { teacherReport } from './teacher-report.ts';
 
 const denied = () => new AppError(403, 'not_allowed', 'Hindi available ang klase o aralin para sa account na ito.');
 export async function learningAction(s: Services, token: string, body: RecordData): Promise<RecordData> {
@@ -22,7 +23,11 @@ export async function learningAction(s: Services, token: string, body: RecordDat
   const classId = teacher ? requireUuid(body.class_id) : who.profile.class_id;
   const classroom = await s.store.one('lw_classes', teacher && ['workspace','report'].includes(body.action) ? { id: classId } : { id: classId, active: true });
   if (!classroom || (teacher && classroom.teacher_id !== who.profile.id)) throw denied();
-  const lessons = await s.store.many('lw_lessons', { class_id: classId });
+  if (body.action === 'report') {
+    if (!teacher) throw denied();
+    return teacherReport(s.store, classId, body);
+  }
+  const lessons = await s.store.many('lw_lessons', { class_id: classId }, 'id');
   lessons.sort((a, b) => new Date(a.published_at).getTime() - new Date(b.published_at).getTime() || a.id.localeCompare(b.id));
   // Hash the exact UTF-8 payload, rather than a client reserialization of JSONB.
   if (!teacher && ['content_manifest', 'download_content'].includes(body.action)) {
@@ -44,30 +49,15 @@ export async function learningAction(s: Services, token: string, body: RecordDat
   }
   if (body.action === 'workspace') {
     if (teacher) return { lessons, drafts: await s.store.many('lw_lesson_drafts', { class_id: classId, teacher_id: who.profile.id }), students: (await s.store.many('lw_students', { class_id: classId })).map(x => ({ id: x.id, username: x.username, first_name: x.first_name, last_name: x.last_name, status: x.status, must_change_password: x.must_change_password, enrollment_confirmed: x.enrollment_confirmed })) };
-    const reading = await s.store.many('lw_reading', { student_id: who.profile.id });
-    const attempts = await s.store.many('lw_attempts', { student_id: who.profile.id });
+    const reading = await s.store.many('lw_reading', { student_id: who.profile.id }, 'lesson_id');
+    const attempts = await s.store.many('lw_attempts', { student_id: who.profile.id }, 'id');
     const lessonIds = new Set(lessons.filter(x => x.content.kind !== 'game').map(x => x.id));
     const achievement_catalog = await s.store.many('lw_achievement_catalog');
     achievement_catalog.sort((a, b) => a.sort_order - b.sort_order);
-    return { lessons, reading, attempts, activity_attempts: await s.store.many('lw_activity_attempts',{student_id:who.profile.id}), achievement_catalog,
+    return { lessons, reading, attempts, activity_attempts: await s.store.many('lw_activity_attempts', { student_id: who.profile.id }, 'id'), achievement_catalog,
       achievements: await s.store.many('lw_student_achievements', { student_id: who.profile.id }),
       achievement_counts: { reading: reading.filter(x => x.complete && lessonIds.has(x.lesson_id)).length,
         activity: attempts.filter(x => x.complete && lessonIds.has(x.lesson_id)).length } };
-  }
-  if (body.action === 'report' && teacher) {
-    if ((body.mode && !MODES.includes(body.mode)) || (body.completion && !['complete','unfinished'].includes(body.completion))) throw new AppError(400,'report_filter','Suriin ang piniling uri ng laro o katayuan.');
-    const lesson = lessons.find(x => x.id === requireUuid(body.lesson_id));
-    if (!lesson) throw denied();
-    let students = await s.store.many('lw_students', { class_id: classId });
-    if (body.student_id) students = students.filter(x=>x.id===requireUuid(body.student_id));
-    const reading = await s.store.many('lw_reading', { lesson_id: lesson.id });
-    const attempts = await s.store.many('lw_attempts', { lesson_id: lesson.id });
-    const awards = (await Promise.all(students.map(x => s.store.many('lw_student_achievements', { student_id: x.id })))).flat();
-    const achievement_catalog = (await s.store.many('lw_achievement_catalog')).sort((a, b) => a.sort_order - b.sort_order);
-    let activityAttempts=await s.store.many('lw_activity_attempts',{lesson_id:lesson.id});
-    if (body.mode) activityAttempts=activityAttempts.filter(a=>a.mode===body.mode);
-    const rows=students.map(x=>({ id:x.id,first_name:x.first_name,last_name:x.last_name,username:x.username,status:x.status,achievements:awards.filter(a=>a.student_id===x.id),reading:reading.find(r=>r.student_id===x.id)??null,attempt:attempts.find(a=>a.student_id===x.id)??null,activity_attempts:activityAttempts.filter(a=>a.student_id===x.id) }));
-    return { lesson,achievement_catalog,students:rows.filter(x=>!body.completion || (body.completion==='complete' ? ((body.mode || lesson.content.kind === 'game') ? x.activity_attempts.some(a=>a.complete) : x.reading?.complete) : body.completion==='unfinished' ? ((body.mode || lesson.content.kind === 'game') ? !x.activity_attempts.some(a=>a.complete) : !x.reading?.complete) : true)) };
   }
   if (!teacher && ['start_activity','submit_activity','advance_activity','pause_activity','resume_activity'].includes(body.action)) {
     requireUuid(body.operation_id); requireUuid(body.lesson_id);

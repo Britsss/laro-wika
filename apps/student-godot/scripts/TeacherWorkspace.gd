@@ -119,8 +119,8 @@ func searchable(title: String, hint: String, key: String) -> Callable:
 
 func filters(options: Array, selected: String, action: Callable) -> void:
 	var line := HFlowContainer.new()
-	line.add_theme_constant_override("h_separation", 4)
-	line.add_theme_constant_override("v_separation", 4)
+	line.add_theme_constant_override("h_separation", 8)
+	line.add_theme_constant_override("v_separation", 8)
 	w.body.add_child(line)
 	for option in options:
 		var target: Button = w.button(option[1], func():
@@ -132,6 +132,9 @@ func filters(options: Array, selected: String, action: Callable) -> void:
 				_filter_update.call(), true, line)
 		target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		target.toggle_mode = true
+		target.set_meta("wrap_text", false)
+		target.autowrap_mode = TextServer.AUTOWRAP_OFF
+		target.custom_minimum_size.y = 48
 		target.set_pressed_no_signal(selected == option[0])
 		target.name = "Filter_" + option[0]
 		target.add_theme_font_size_override("font_size", 14)

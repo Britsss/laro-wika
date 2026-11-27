@@ -8,6 +8,14 @@ Milestone achievement extension · 28 October 2026: student Progreso now include
 
 Optional Filipino read-aloud practice is available in the student reader. See [READ_ALOUD.md](READ_ALOUD.md) for behavior, Android builds, privacy boundaries and physical-device acceptance.
 
+## Lesson order and learner rewards
+
+The first reading lesson opens immediately. Completing a lesson’s reading opens the next reading lesson in publication order and makes the current lesson’s linked games available. Home, Aralin and the game gallery name the prerequisite when a lesson is locked. Reading lessons already started before this change remain available. Standalone games are available as soon as they are published.
+
+Learners see their current class totals in **Progreso → Mga bituin at XP**, and the result screen shows stars earned on that assessment. Each confirmed first graded assessment earns 3 stars at 90% or above, 2 at 70% or above and below 90%, and 1 below 70%, including a score of zero. The calculation uses the exact share of available points. Each confirmed first reading completion and first graded assessment earns 10 XP. Historical completions count, and retries, rereads and ungraded practice add no rewards.
+
+Downloaded lessons can open as soon as prerequisite reading is completed on the device. Rewards appear once the server confirms the work. Apply `20261127144852_lesson_sequence.sql` and deploy the updated `learning-api` to enforce the reading sequence for connected learners.
+
 ## Student Home visual polish · 24 October 2026
 
 Student Home now follows the student-home proposal in a centered native frame up to 414 × 800 design pixels. Its fixed courtyard header and 86-pixel navigation surround an independently scrolling class badge, raised next-action panel, numbered lesson trail and Addie encouragement. Long greetings use the full header width and keep the mascot below the name. This presentation applies only to student Home; other routes retain their existing layouts and all service/account contracts remain unchanged.
@@ -55,7 +63,10 @@ POST actions:
 | `start_attempt` | `lesson_id`, `operation_id` | existing or new unique attempt |
 | `answer` | `lesson_id`, `index` (zero-based), `choice` (0–2), `operation_id` | locked answer feedback and updated attempt |
 | `operation_status` | `operation_id` | `confirmed` and original `result`, scoped to the caller |
-| `report` | `class_id`, `lesson_id` | owned-class student reading and assessment records |
+| `report` | `class_id`, optional `date_from`, `date_to`, `topic` | class topic options, matching publications, and topic assessment averages with attempt counts |
+| `report` | `class_id`, `lesson_id`, optional `date_from`, `date_to`, `mode`, `student_id`, `completion` | student reading and game records for an owned publication, with cumulative achievements |
+
+Ulat uses inclusive Philippine calendar dates in `YYYY-MM-DD` form. The period uses the server’s completion or last activity timestamp, including when offline work syncs. Older records with no recoverable date appear in all-time reports. A publication’s optional `topic` groups it with other publications in the same class. Ulat uses the title when the topic is blank and highlights averages below 75% across distinct completed graded attempts.
 
 Lesson content contains `title`, `description`, ordered `pages[{text}]`, `glossary[{word,meaning}]`, and `questions[{prompt,choices,correct,explanation}]`. Public delivery removes `correct` and `explanation`; feedback discloses the correct answer and explanation only after that question has been committed. TypeScript content/receipt types are in `learning-contracts.ts`.
 

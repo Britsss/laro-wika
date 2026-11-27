@@ -17,6 +17,7 @@ var student_nav_style: StyleBoxFlat
 static var home_textures: Dictionary = {}
 var teacher_focused := false
 var compact_header: Control
+var desk_heading: Control
 var keyboard_nav_allowed := true
 
 func build(teacher: bool, title: String, subtitle: String, tab: int, focused: bool, navigate: Callable, student_home := false, teacher_home_mode := false, remake := false) -> void:
@@ -520,7 +521,7 @@ func configure_keyboard_header(title: String, back: Callable, nav_allowed: bool)
 	keyboard_nav_allowed = nav_allowed
 
 func layout_keyboard() -> void:
-	KeyboardLayout.set_compact(header, compact_header)
+	KeyboardLayout.set_compact(desk_heading if is_instance_valid(desk_heading) else header, compact_header)
 	if is_instance_valid(tabs) and is_instance_valid(compact_header):
 		var navigation: Control = tabs if tabs.get_parent() == self else tabs.get_parent()
 		navigation.visible = keyboard_nav_allowed and KeyboardLayout.height == 0

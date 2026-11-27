@@ -1,0 +1,252 @@
+extends Node
+## The worker outlives individual workspaces so cancelling never blocks navigation.
+signal state_changed(request_id: int, state: String)
+signal final_transcript(request_id: int, transcript: String)
+signal error(request_id: int, code: String)
+signal capture_requested
+
+const MODEL_PATH := "res://addons/local_speech/bin/ggml-base-q5_1.bin"
+const RECORD_AUDIO := "android.permission.RECORD_AUDIO"
+const CAPTURE_SECONDS := 30
+const INPUT_TIMEOUT_MS := 2000
+const MODEL_RATE := 16000
+
+var _request_id := -1
+var _permission_id := -1
+var _android_paused := false
+var _start_on_resume := false
+var _input_open := false
+var _input_rate := 0
+var _frames := PackedVector2Array()
+var _frame_limit := 0
+var _recorded_until := 0
+var _input_deadline := 0
+var _worker: Thread
+
+
+func _ready() -> void:
+	set_process(false)
+	if OS.get_name() == "Android":
+		# Run on the CPU across Android GPU vendors.
+		ProjectSettings.set_setting("audio/input/transcribe/use_gpu", false)
+		get_tree().on_request_permissions_result.connect(_on_permission_result)
+
+
+func available() -> bool:
+	return OS.get_name() in ["Windows", "Android"] and ClassDB.class_exists("SpeechToText") and FileAccess.file_exists(MODEL_PATH)
+
+func narration_blocked() -> bool:
+	return _request_id >= 0 or _permission_id >= 0
+
+
+func start(id: int) -> void:
+	if not available():
+		error.emit(id, "unavailable")
+		return
+	if _request_id >= 0 or _worker != null or _permission_id >= 0:
+		error.emit(id, "busy")
+		return
+	_request_id = id
+	capture_requested.emit()
+	if OS.get_name() == "Android" and RECORD_AUDIO not in OS.get_granted_permissions():
+		_permission_id = id
+		state_changed.emit(id, "permission")
+		if _request_id != id:
+			_permission_id = -1
+		elif OS.request_permission(RECORD_AUDIO):
+			_permission_id = -1
+			_open_input(id)
+		return
+	_open_input(id)
+
+
+func _on_permission_result(permission: String, granted: bool) -> void:
+	if permission != RECORD_AUDIO:
+		return
+	if granted and OS.get_name() == "Android" and not _input_open:
+		# Godot 4.7.2 starts the Android driver before emitting permission granted.
+		# Mark it active through AudioServer so we can stop it even for stale requests.
+		AudioServer.set_input_device_active(true)
+		AudioServer.set_input_device_active(false)
+	var id := _permission_id
+	_permission_id = -1
+	if id < 0 or _request_id != id:
+		return
+	if granted:
+		_open_input(id)
+	else:
+		_fail(id, "permission")
+
+
+func _open_input(id: int) -> void:
+	if _request_id != id:
+		return
+	if _android_paused:
+		_start_on_resume = true
+		return
+	if AudioServer.set_input_device_active(true) != OK:
+		AudioServer.set_input_device_active(false)
+		_fail(id, "audio")
+		return
+	_input_open = true
+	_input_rate = roundi(AudioServer.get_input_mix_rate())
+	if _input_rate <= 0:
+		_fail(id, "audio")
+		return
+	var now := Time.get_ticks_msec()
+	_input_deadline = now + INPUT_TIMEOUT_MS
+	_recorded_until = now + CAPTURE_SECONDS * 1000
+	_frame_limit = _input_rate * CAPTURE_SECONDS
+	_frames.clear()
+	set_process(true)
+	state_changed.emit(id, "listening")
+
+
+func stop(id: int) -> void:
+	if _request_id != id or not _input_open:
+		return
+	_drain_capture()
+	_close_input()
+	var recorded := _frames
+	_frames = PackedVector2Array()
+	_begin_transcription(id, recorded, _input_rate)
+
+
+func cancel(id: int) -> void:
+	if _request_id == id:
+		_reset_request()
+		set_process(_worker != null)
+
+
+func _process(_delta: float) -> void:
+	if _worker != null:
+		if not _worker.is_alive():
+			var result: Dictionary = _worker.wait_to_finish()
+			_worker = null
+			var id := _request_id
+			_reset_request()
+			set_process(false)
+			if id >= 0:
+				if result.has("transcript"):
+					final_transcript.emit(id, result.transcript)
+				else:
+					error.emit(id, result.code)
+		return
+	if _request_id < 0:
+		return
+	_drain_capture()
+	var now := Time.get_ticks_msec()
+	if _frames.is_empty() and now >= _input_deadline:
+		_fail(_request_id, "audio")
+	elif _frames.size() >= _frame_limit or now >= _recorded_until:
+		stop(_request_id)
+
+
+func _drain_capture() -> void:
+	var count := mini(AudioServer.get_input_frames_available(), _frame_limit - _frames.size())
+	if count > 0:
+		_frames.append_array(AudioServer.get_input_frames(count))
+
+
+func _begin_transcription(id: int, recorded: PackedVector2Array, input_rate: int) -> void:
+	if recorded.is_empty():
+		_fail(id, "audio")
+		return
+	_worker = Thread.new()
+	if _worker.start(_transcribe.bind(recorded, input_rate)) != OK:
+		_worker = null
+		_fail(id, "recognizer")
+		return
+	set_process(true)
+	state_changed.emit(id, "processing")
+
+
+func _fail(id: int, code: String) -> void:
+	cancel(id)
+	error.emit(id, code)
+
+
+func _reset_request() -> void:
+	_request_id = -1
+	_start_on_resume = false
+	_close_input()
+	_frames.clear()
+
+
+func _close_input() -> void:
+	if _input_open:
+		AudioServer.set_input_device_active(false)
+		_input_open = false
+
+
+static func _transcribe(recorded: PackedVector2Array, input_rate: int) -> Dictionary:
+	var samples := _to_model_samples(recorded, input_rate)
+	if not _contains_audio(samples):
+		return {"code": "silence"}
+	var engine := ClassDB.instantiate("SpeechToText") as Node
+	if engine == null:
+		return {"code": "unavailable"}
+	var model := load(MODEL_PATH)
+	if model == null:
+		engine.free()
+		return {"code": "unavailable"}
+	engine.set("language", ClassDB.class_get_integer_constant("SpeechToText", "Tagalog"))
+	engine.set("language_model", model)
+	var tokens: Array = engine.call("transcribe", samples, "", 0)
+	var failed := engine.has_method("get_last_error") and not str(engine.call("get_last_error")).is_empty()
+	engine.free()
+	if tokens.is_empty():
+		return {"code": "recognizer" if failed else "silence"}
+	var transcript := str(tokens[0]).strip_edges().left(4096)
+	return {"code": "silence"} if transcript.is_empty() else {"transcript": transcript}
+
+
+static func _to_model_samples(frames: PackedVector2Array, input_rate: int) -> PackedFloat32Array:
+	# The microphone and playback device may run at different sample rates.
+	var ratio := float(input_rate) / MODEL_RATE
+	var samples := PackedFloat32Array()
+	samples.resize(floori(frames.size() / ratio))
+	for index in samples.size():
+		var start := index * ratio
+		var end := (index + 1) * ratio
+		var weighted := 0.0
+		for source in range(floori(start), mini(ceili(end), frames.size())):
+			var frame := frames[source]
+			var overlap := minf(end, source + 1.0) - maxf(start, source)
+			weighted += (frame.x + frame.y) * 0.5 * overlap
+		samples[index] = weighted / ratio
+	return samples
+
+
+static func _contains_audio(samples: PackedFloat32Array) -> bool:
+	# Require more than a short click or a silent input before running the model.
+	var loud_windows := 0
+	const WINDOW := MODEL_RATE / 50
+	for offset in range(0, samples.size() - WINDOW + 1, WINDOW):
+		var energy := 0.0
+		for index in range(offset, offset + WINDOW):
+			energy += samples[index] * samples[index]
+		if energy / WINDOW > 0.000004:
+			loud_windows += 1
+			if loud_windows >= 5:
+				return true
+	return false
+
+
+func _exit_tree() -> void:
+	_reset_request()
+	if _worker != null:
+		_worker.wait_to_finish()
+		_worker = null
+
+
+func _notification(what: int) -> void:
+	if OS.get_name() != "Android":
+		return
+	if what == NOTIFICATION_APPLICATION_PAUSED:
+		_android_paused = true
+	elif what == NOTIFICATION_APPLICATION_RESUMED:
+		_android_paused = false
+		if _start_on_resume:
+			_start_on_resume = false
+			_open_input.call_deferred(_request_id)

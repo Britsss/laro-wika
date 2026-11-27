@@ -129,7 +129,7 @@ func run() -> void:
 	check(session.error_code == "timeout" and speech.cancelled == id, "timeout cancels native capture")
 	speech.final_transcript.emit(id, "late timeout result")
 	check(session.transcript.is_empty(), "timeout ignores late result")
-	for code in ["network", "silence", "unsupported_language", "language_unavailable", "busy"]:
+	for code in ["audio", "silence", "recognizer", "unavailable", "busy"]:
 		session.start()
 		speech.error.emit(session.request_id, code)
 		check(session.state == "error" and session.error_code == code, "error mapping: " + code)
@@ -158,8 +158,11 @@ func run() -> void:
 	check(session.passage == 1 and session.transcript.is_empty(), "passage change cancels capture")
 	session.start()
 	id = session.request_id
-	session._notification(Node.NOTIFICATION_APPLICATION_PAUSED)
-	check(not session.active() and speech.cancelled == id, "background cancellation")
+	var background_notification := Node.NOTIFICATION_APPLICATION_FOCUS_OUT if OS.get_name() == "Windows" else Node.NOTIFICATION_APPLICATION_PAUSED
+	session.notification(background_notification)
+	check(not session.active() and speech.cancelled == id, "desktop background cancellation")
+	speech.final_transcript.emit(id, "late background result")
+	check(session.state == "idle" and session.transcript.is_empty(), "background cancellation drops late results")
 	session.start()
 	ws.route = "overview"
 	ws.data = {"reading":[]}

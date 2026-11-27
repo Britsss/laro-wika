@@ -49,6 +49,9 @@ var native_accounts
 var report_mode := ""
 var report_completion := ""
 var report_student := ""
+var report_topic := ""
+var report_date_from := ""
+var report_date_to := ""
 var teacher_ui
 var student_ui
 var publish_approved := false
@@ -154,6 +157,8 @@ func _ready() -> void:
 	set_process(true)
 
 func _exit_tree() -> void:
+	if not teacher:
+		Narration.set_context("")
 	_clear_teacher_cache()
 
 func _download_progress() -> void:
@@ -616,6 +621,9 @@ func refresh() -> void:
 							current_attempt = candidate
 					if not current_attempt.is_empty():
 						activity_ui.accept({"activity_attempt":current_attempt,"server_time":""})
+		if route in ["overview", "reader", "question", "review", "activity_ready", "activity_play", "activity_result", "activity_cards"] and not lesson.is_empty() and not allow_lesson(lesson):
+			read_aloud.clear()
+			route = "lessons"
 		for award in data.get("achievements", []):
 			achievement_seen[award.achievement_id] = true
 	else:
@@ -640,7 +648,7 @@ func navigate(destination: int) -> void:
 		return
 	var routes := _tab_routes()
 	# A selected root is already open; detail routes still navigate normally.
-	if destination >= 0 and destination < routes.size() and route == routes[destination] and not (teacher and route == "reports" and not report.is_empty()):
+	if destination >= 0 and destination < routes.size() and route == routes[destination] and not (teacher and route == "reports" and report.has("lesson")):
 		return
 	if route == "activity_editor":
 		activity_editor.collect()
@@ -659,9 +667,8 @@ func navigate(destination: int) -> void:
 		preview_return = ""
 		render()
 		return
-	if teacher and route == "reports" and destination < 0 and not report.is_empty():
-		_show_report_picker()
-		render()
+	if teacher and route == "reports" and destination < 0 and report.has("lesson"):
+		await _teacher_load_report(_teacher_report_payload({}))
 		return
 	if destination<0 and route == "report_detail":
 		route = "reports"
@@ -809,6 +816,8 @@ func _render_content() -> void:
 	if not teacher and not preview and not loading:
 		audio_context = "reading" if route == "reader" else ("game" if route in ["games", "question", "review", "activity_ready", "activity_play", "activity_result", "activity_cards"] else "home")
 	GameAudio.set_context(audio_context, self)
+	if not teacher:
+		Narration.set_context(_narration_context())
 	if route != "reader" or preview or teacher or loading or not pending.is_empty():
 		read_aloud.clear()
 	var reuse_teacher: bool = teacher and is_instance_valid(shell) and shell.teacher_home
@@ -988,6 +997,17 @@ func _render_content() -> void:
 	_layout()
 	_set_busy(busy)
 
+const StudentProgression = preload("res://scripts/StudentProgression.gd")
+
+func allow_lesson(item: Dictionary) -> bool:
+	if teacher:
+		return true
+	var prerequisite := StudentProgression.locked_prerequisite(data, item.id)
+	if prerequisite.is_empty():
+		return true
+	notify(StudentProgression.lock_text(prerequisite), "information", "Naka-lock ang aralin")
+	return false
+
 func reading_for(id: String) -> Dictionary:
 	for item in data.get("reading", []):
 		if item.lesson_id == id:
@@ -1034,11 +1054,15 @@ func show_home() -> void:
 		student_ui.empty_home()
 		return
 	for item in lessons:
+		if reading_for(item.id).complete or not StudentProgression.locked_prerequisite(data, item.id).is_empty():
+			continue
 		var reading := reading_for(item.id)
-		if not reading.complete:
-			journey_card(item.content.title, "Nasa pahina %s ka na sa %s. Balikan natin ang kuwento." % [int(reading.page)+1,item.content.pages.size()] if int(reading.page)>0 else "Tuklasin natin ang bagong kuwento.", func(): open_lesson(item, true), "Ituloy ang pagbasa" if int(reading.page)>0 else "Simulan ang pagbasa")
-			lesson_trail()
-			return
+		journey_card(item.content.title, "Nasa pahina %s ka na sa %s. Balikan natin ang kuwento." % [int(reading.page)+1,item.content.pages.size()] if int(reading.page)>0 and not item.get("_unavailable", false) else "Tuklasin natin ang bagong kuwento.", func(): open_lesson(item, true), "Ituloy ang pagbasa" if int(reading.page)>0 else "Simulan ang pagbasa")
+		lesson_trail()
+		return
+	for item in lessons:
+		if not reading_for(item.id).complete:
+			continue
 		if not item.content.questions.is_empty() and not attempt_for(item.id).get("complete", false):
 			journey_card(item.content.title, "Natapos mo na ang pagbasa. Handa ka na sa Pili-salita!", func(): start_game(item), "Maglaro")
 			lesson_trail()
@@ -1164,10 +1188,7 @@ func activity_summary(recorded: Dictionary) -> String:
 	return title + " · " + Presentation.score_text(int(recorded.get("score", 0)), activity_points_possible(recorded)) + ", unang pagtataya"
 
 func activity_points_possible(recorded: Dictionary) -> int:
-	var total := 0
-	for answer in recorded.get("answers", []):
-		total += int(answer.get("total", 1))
-	return total
+	return StudentProgression.points_possible(recorded)
 
 func show_lessons() -> void:
 	if not teacher:
@@ -1205,6 +1226,7 @@ func edit_draft(draft: Dictionary) -> void:
 func show_editor() -> void:
 	if editor.content.get("kind", "lesson") == "game":
 		field("title", "Pamagat ng laro", str(editor.content.title))
+		_add_topic_field()
 		field("description", "Maikling paglalarawan", str(editor.content.description), true)
 		activity_editor.overview()
 		button("I-save ang draft", save_draft)
@@ -1213,6 +1235,7 @@ func show_editor() -> void:
 			await save_draft(true), true)
 		return
 	field("title", "Pamagat", str(editor.content.title))
+	_add_topic_field()
 	field("description", "Maikling paglalarawan", str(editor.content.description), true)
 	label("Mga pahina ng babasahin", 31, accent())
 	for i in range(editor.content.pages.size()):
@@ -1289,10 +1312,17 @@ func show_editor() -> void:
 		collect_editor()
 		await save_draft(true), true)
 
+func _add_topic_field() -> void:
+	var input: LineEdit = field("topic", "Paksa (opsyonal)", str(editor.content.get("topic", "")))
+	input.max_length = 160
+	input.placeholder_text = "Hal. Pang-uri"
+
 func collect_editor() -> void:
 	if not edit_fields.has("title"):
 		return
 	editor.content.title = edit_fields.title.text
+	if edit_fields.has("topic"):
+		editor.content.topic = edit_fields.topic.text.strip_edges()
 	editor.content.description = edit_fields.description.text
 	for i in range(editor.content.pages.size()):
 		editor.content.pages[i].text = edit_fields["page_"+str(i)].text
@@ -1382,8 +1412,11 @@ func write(payload: Dictionary) -> Dictionary:
 		_queue_motion(payload, response)
 		_confirm_audio(payload, response)
 		accept_achievements(response)
-	if not teacher and Backend.offline_enabled():
-		data = Backend.offline_store.view()
+	if not teacher:
+		if Backend.offline_enabled():
+			data = Backend.offline_store.view()
+		else:
+			StudentProgression.merge_confirmed_records(data, response)
 	pending = {}
 	return response
 
@@ -1398,7 +1431,7 @@ func check_pending() -> void:
 		# Retry the original immutable request; never manufacture another operation.
 		response = await request(pending)
 		if response.has("error"):
-			if response.error.get("code", "") in ["operation_conflict", "not_allowed", "lesson_invalid", "lesson_size", "duplicate"]:
+			if response.error.get("code", "") in ["operation_conflict", "not_allowed", "lesson_locked", "lesson_invalid", "lesson_size", "duplicate"]:
 				pending = {}
 			render()
 			return
@@ -1408,6 +1441,8 @@ func check_pending() -> void:
 	_queue_motion(pending, response)
 	_confirm_audio(pending, response)
 	accept_achievements(response)
+	if not teacher:
+		StudentProgression.merge_confirmed_records(data, response)
 	pending = {}
 	if action == "save_draft":
 		editor = response.draft
@@ -1434,6 +1469,8 @@ func check_pending() -> void:
 	await refresh()
 
 func open_lesson(item: Dictionary, resume := false) -> void:
+	if not allow_lesson(item):
+		return
 	if item.get("_unavailable", false):
 		notify("Kumonekta sa internet para ma-download ang aralin.", "information", "Hindi pa available offline", {"cue":"connection", "action_text":"Subukan muli", "action":refresh})
 		return
@@ -1510,6 +1547,7 @@ func show_reader() -> void:
 func turn_page(destination: int) -> void:
 	if busy:
 		return
+	Narration.stop()
 	read_aloud.cancel()
 	if not preview:
 		var response := await write({"action":"reading","lesson_id":lesson.id,"page":destination,"complete":false})
@@ -1524,6 +1562,7 @@ func turn_page(destination: int) -> void:
 func complete_reading() -> void:
 	if busy:
 		return
+	Narration.stop()
 	read_aloud.clear()
 	var result := await write({"action":"reading","lesson_id":lesson.id,"page":page,"complete":true})
 	if not result.has("error"):
@@ -1559,7 +1598,7 @@ func show_games() -> void:
 		card("Wala pang larong ibinahagi", "Maaaring magbahagi ang iyong guro ng Pili-salita kasama ng babasahin.")
 
 func start_game(item: Dictionary) -> void:
-	if busy:
+	if busy or not allow_lesson(item):
 		return
 	lesson = item
 	var response := await write({"action":"start_attempt","lesson_id":item.id})
@@ -1571,13 +1610,46 @@ func start_game(item: Dictionary) -> void:
 	route = "review" if attempt.complete else "question"
 	render()
 
+func _narration_context() -> String:
+	if loading or preview or not pending.is_empty() or lesson.is_empty():
+		return ""
+	var id := str(lesson.get("id", ""))
+	match route:
+		"reader": return "page:%s:%s" % [id, page]
+		"activity_ready": return "instructions:%s:%s" % [id, activity_ui.activity.get("id", "")]
+		"question": return "question:%s:%s" % [id, question_index]
+	return ""
+
+func narration_control(caption: String, passage: String) -> void:
+	if _narration_context().is_empty() or passage.strip_edges().is_empty():
+		return
+	var control := button(caption, func(): Narration.toggle(passage), true)
+	control.name = "NarrationToggle"
+	control.set_meta("audio_silent", true)
+	var status := text_label("", 22, MUTED)
+	status.name = "NarrationStatus"
+	body.add_child(status)
+	var update := func():
+		if not control.is_inside_tree():
+			return
+		control.text = "Itigil ang pakikinig" if Narration.active() else caption
+		control.accessibility_name = control.text
+		status.text = Narration.message()
+		status.visible = not status.text.is_empty()
+	Narration.changed.connect(update)
+	control.tree_exiting.connect(func(): Narration.changed.disconnect(update), CONNECT_ONE_SHOT)
+	update.call()
+
 func show_question() -> void:
 	var q: Dictionary = lesson.content.questions[question_index]
 	var committed: bool = question_index < attempt.get("answers", []).size()
 	label(lesson.content.title, 30, accent())
 	label("Tanong %s sa %s · %s nasagutan" % [question_index+1,lesson.content.questions.size(),attempt.get("answers", []).size()], 23, MUTED)
 	activity_progress(attempt.get("answers", []).size(), lesson.content.questions.size())
-	card(q.prompt, "Piliin ang sagot, saka pindutin ang “Sagot ko na.”")
+	const INSTRUCTIONS := "Piliin ang sagot, saka pindutin ang “Sagot ko na.”"
+	card(q.prompt, INSTRUCTIONS)
+	if not teacher:
+		narration_control("Pakinggan ang panuto", INSTRUCTIONS)
 	var cards: Array[Button] = []
 	for i in range(3):
 		var prefix := ""
@@ -1630,6 +1702,7 @@ func _scroll_feedback() -> void:
 func submit_answer() -> void:
 	if busy or selected_choice<0:
 		return
+	Narration.stop()
 	var response := await write({"action":"answer","lesson_id":lesson.id,"index":question_index,"choice":selected_choice})
 	if not response.has("error"):
 		attempt = response.attempt
@@ -1763,10 +1836,10 @@ func show_progress() -> void:
 	label("Ang pagtatapos ng pagbasa ay tala ng iyong pagbasa, hindi marka ng pag-unawa.", 23, MUTED)
 
 func _show_report_picker() -> void:
-	report = {}
-	_teacher_report_request = {}
+	_teacher_report_request = {} if selected_class.is_empty() else _teacher_report_payload({})
+	_teacher_report_key = "" if _teacher_report_request.is_empty() else teacher_data.key(_teacher_report_request)
 	_teacher_report_loading = ""
-	_teacher_report_key = ""
+	report = {} if _teacher_report_request.is_empty() else teacher_data.peek(_teacher_report_request)
 
 func show_loading_status() -> void:
 	var message: String = {
@@ -1784,48 +1857,48 @@ func show_reports() -> void:
 	if report.is_empty() and not _teacher_report_loading.is_empty():
 		show_loading_status()
 		return
-	label("Lilitaw ang offline na gawain pagkatapos kumonekta at mag-sync ang mag-aaral.", 23, MUTED)
-	if not report.is_empty():
-		label("Salain ang ulat", 29, accent())
-		var mode_options := OptionButton.new()
-		mode_options.accessibility_name = "Uri ng laro sa ulat"
-		mode_options.add_item("Lahat ng laro")
-		var modes: Array = [""]
-		for mode in activity_ui.NAMES:
-			modes.append(mode)
-			mode_options.add_item(activity_ui.NAMES[mode])
-		mode_options.selected = maxi(0,modes.find(report_mode))
-		style_option(mode_options)
-		mode_options.custom_minimum_size.y = 48
-		mode_options.add_to_group("workspace_targets")
-		mode_options.item_selected.connect(func(index):
-			report_mode = modes[index]
-			load_report(report.lesson))
-		body.add_child(mode_options)
-		var student_options := OptionButton.new()
-		student_options.accessibility_name = "Mag-aaral sa ulat"
-		student_options.add_item("Lahat ng mag-aaral")
-		var student_ids: Array = [""]
-		for student in data.get("students", []):
-			student_ids.append(student.id)
-			student_options.add_item(student.first_name + " " + student.last_name)
-		student_options.selected = maxi(0,student_ids.find(report_student))
-		style_option(student_options)
-		student_options.custom_minimum_size.y = 48
-		student_options.add_to_group("workspace_targets")
-		student_options.item_selected.connect(func(index):
-			report_student = student_ids[index]
-			load_report(report.lesson))
-		body.add_child(student_options)
-		button("Lahat ng katayuan" if report_completion.is_empty() else ("Natapos" if report_completion == "complete" else "Hindi pa natapos"), func():
-			report_completion = "complete" if report_completion.is_empty() else ("unfinished" if report_completion == "complete" else "")
-			load_report(report.lesson), true)
-	if report.is_empty():
-		if data.get("lessons", []).is_empty():
-			card("Wala pang ulat", "Magbahagi muna ng aralin sa napiling klase.")
-		for item in data.get("lessons", []):
-			button(item.content.title, func(): load_report(item), true)
+	var sync_note := "Lilitaw ang offline na gawain pagkatapos kumonekta at mag-sync ang mag-aaral."
+	var report_lesson: Dictionary = report.get("lesson", {})
+	_show_report_date_filters(report_lesson)
+	if report_lesson.is_empty():
+		_show_report_overview()
+		if not report.get("publications", []).is_empty():
+			label(sync_note, 23, MUTED)
 		return
+	label("Iba pang salaan", 29, accent())
+	var mode_options := OptionButton.new()
+	mode_options.accessibility_name = "Uri ng laro sa ulat"
+	mode_options.add_item("Lahat ng laro")
+	var mode_ids: Array = [""]
+	for mode in activity_ui.NAMES:
+		mode_ids.append(mode)
+		mode_options.add_item(activity_ui.NAMES[mode])
+	mode_options.selected = maxi(0,mode_ids.find(report_mode))
+	style_option(mode_options)
+	mode_options.custom_minimum_size.y = 48
+	mode_options.add_to_group("workspace_targets")
+	mode_options.item_selected.connect(func(index):
+		report_mode = mode_ids[index]
+		load_report(report.lesson))
+	body.add_child(mode_options)
+	var student_options := OptionButton.new()
+	student_options.accessibility_name = "Mag-aaral sa ulat"
+	student_options.add_item("Lahat ng mag-aaral")
+	var student_ids: Array = [""]
+	for student in data.get("students", []):
+		student_ids.append(student.id)
+		student_options.add_item(student.first_name + " " + student.last_name)
+	student_options.selected = maxi(0,student_ids.find(report_student))
+	style_option(student_options)
+	student_options.custom_minimum_size.y = 48
+	student_options.add_to_group("workspace_targets")
+	student_options.item_selected.connect(func(index):
+		report_student = student_ids[index]
+		load_report(report.lesson))
+	body.add_child(student_options)
+	button("Lahat ng katayuan" if report_completion.is_empty() else ("Natapos" if report_completion == "complete" else "Hindi pa natapos"), func():
+		report_completion = "complete" if report_completion.is_empty() else ("unfinished" if report_completion == "complete" else "")
+		load_report(report.lesson), true)
 	var completed := 0
 	var scored := 0
 	var practiced := 0
@@ -1852,11 +1925,156 @@ func show_reports() -> void:
 	if practiced > 0 or modes.any(func(mode): return mode in ["flashcard", "typing"]):
 		teacher_ui.report_meter("Naitalang pagsasanay", practiced, report.students.size())
 	label("Ang walang resulta ay hindi zero. Hiwalay ang pagbasa sa pagtataya at pagsasanay.", 23, Color("626953"))
+	if report.students.is_empty():
+		label("Walang mag-aaral na tugma sa napiling salaan.", 23, MUTED)
 	for item in report.students:
 		card(item.first_name + " " + item.last_name, report_line(item), func():
 			report["selected_student"] = item
 			route = "report_detail"
 			render(), "Tingnan ang tala")
+	label(sync_note, 23, MUTED)
+
+func _show_report_date_filters(item: Dictionary) -> void:
+	var filters := VBoxContainer.new()
+	filters.name = "ReportFilters"
+	filters.add_theme_constant_override("separation", 10)
+	var toggle := button("Salain ang ulat", func(): _toggle_report_filters(filters), true)
+	toggle.name = "ReportFilterToggle"
+	var selection: Array[String] = []
+	if item.is_empty() and not report_topic.is_empty():
+		for topic in report.get("topics", []):
+			if topic.key == report_topic:
+				selection.append(str(topic.label))
+	if not report_date_from.is_empty():
+		selection.append("Mula " + report_date_from)
+	if not report_date_to.is_empty():
+		selection.append("Hanggang " + report_date_to)
+	if not selection.is_empty():
+		label(" · ".join(selection), 23, MUTED)
+	body.add_child(filters)
+	filters.hide()
+	var topic_option: OptionButton
+	if item.is_empty():
+		filters.add_child(text_label("Paksa", 24))
+		topic_option = OptionButton.new()
+		topic_option.name = "ReportTopic"
+		topic_option.accessibility_name = "Paksa sa ulat"
+		topic_option.fit_to_longest_item = false
+		topic_option.clip_text = true
+		topic_option.add_item("Lahat ng paksa")
+		topic_option.set_item_metadata(0, "")
+		topic_option.select(0)
+		for topic in report.get("topics", []):
+			topic_option.add_item(topic.label)
+			var index := topic_option.item_count - 1
+			topic_option.set_item_metadata(index, topic.key)
+			if topic.key == report_topic:
+				topic_option.select(index)
+		style_option(topic_option)
+		topic_option.custom_minimum_size.y = 48
+		topic_option.add_to_group("workspace_targets")
+		filters.add_child(topic_option)
+	var from_field: LineEdit = field("ReportDateFrom", "Mula (YYYY-MM-DD)", report_date_from, false, filters, false)
+	var to_field: LineEdit = field("ReportDateTo", "Hanggang (YYYY-MM-DD)", report_date_to, false, filters, false)
+	for date_field in [from_field, to_field]:
+		date_field.max_length = 10
+		date_field.placeholder_text = "Anumang petsa"
+		date_field.add_theme_color_override("font_placeholder_color", Color("626953"))
+	var date_error := text_label("", 23, Color("982c23"))
+	date_error.hide()
+	filters.add_child(date_error)
+	var apply := func():
+		var from_date := from_field.text.strip_edges()
+		var to_date := to_field.text.strip_edges()
+		for date_field in [from_field, to_field]:
+			if not _valid_report_date(date_field.text.strip_edges()):
+				date_error.text = "Maglagay ng wastong petsa sa anyong YYYY-MM-DD."
+				date_error.show()
+				date_field.grab_focus()
+				return
+		if not from_date.is_empty() and not to_date.is_empty() and from_date > to_date:
+			date_error.text = "Dapat mauna ang petsang Mula sa petsang Hanggang."
+			date_error.show()
+			to_field.grab_focus()
+			return
+		date_error.hide()
+		report_date_from = from_date
+		report_date_to = to_date
+		if is_instance_valid(topic_option):
+			report_topic = str(topic_option.get_selected_metadata())
+		filters.hide()
+		toggle.text = "Salain ang ulat"
+		await _teacher_load_report(_teacher_report_payload(item))
+	button("Ilapat ang salaan", apply, false, filters)
+	button("I-clear ang salaan" if item.is_empty() else "I-clear ang mga petsa", func():
+		report_date_from = ""
+		report_date_to = ""
+		if item.is_empty():
+			report_topic = ""
+		# The current result can already be cached under the cleared selection.
+		from_field.clear()
+		to_field.clear()
+		if is_instance_valid(topic_option):
+			topic_option.select(0)
+		date_error.hide()
+		filters.hide()
+		toggle.text = "Salain ang ulat"
+		await _teacher_load_report(_teacher_report_payload(item)), true, filters)
+
+func _toggle_report_filters(filters: VBoxContainer) -> void:
+	filters.visible = not filters.visible
+	var toggle := body.get_node("ReportFilterToggle") as Button
+	toggle.text = "Itago ang mga salaan" if filters.visible else "Salain ang ulat"
+	_layout()
+
+func _valid_report_date(value: String) -> bool:
+	if value.is_empty():
+		return true
+	var digits := value.replace("-", "")
+	if value.length() != 10 or value[4] != "-" or value[7] != "-" or digits.length() != 8:
+		return false
+	for digit in digits:
+		if digit < "0" or digit > "9":
+			return false
+	var year := int(value.substr(0, 4))
+	var month := int(value.substr(5, 2))
+	var day := int(value.substr(8, 2))
+	if year < 1 or month < 1 or month > 12 or day < 1:
+		return false
+	var days := [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+	if year % 4 == 0 and (year % 100 != 0 or year % 400 == 0):
+		days[1] = 29
+	return day <= days[month - 1]
+
+func _show_report_overview() -> void:
+	if report.is_empty():
+		return
+	var publications: Array = report.get("publications", [])
+	if publications.is_empty():
+		if report.get("topics", []).is_empty():
+			card("Wala pang ulat", "Magbahagi muna ng aralin o laro sa napiling klase.")
+		else:
+			card("Walang tugmang paksa", "Pumili ng ibang paksa o i-clear ang salaan.")
+		return
+	label("Mga paksang kailangang sanayin", 30, accent())
+	var has_graded := false
+	var has_weak := false
+	for summary in report.get("topic_summaries", []):
+		if summary.average == null:
+			continue
+		has_graded = true
+		if float(summary.average) >= 75.0 - 1e-10:
+			continue
+		has_weak = true
+		var percent := floorf(float(summary.average) * 10.0) / 10.0
+		card(summary.label, "%.1f%% mula sa %d pagtataya" % [percent, int(summary.attempts)])
+	if not has_graded:
+		label("Walang namarkahang pagtataya sa napiling paksa at petsa.", 23, MUTED)
+	elif not has_weak:
+		label("Umabot sa 75% ang lahat ng paksang may namarkahang pagtataya.", 23, MUTED)
+	label("Mga aralin at laro", 29, accent())
+	for publication in publications:
+		button(publication.title, func(): load_report(publication), true)
 
 func report_accuracy(students: Array, mode: String) -> String:
 	var percentage_sum := 0.0
@@ -1886,13 +2104,7 @@ func report_accuracy(students: Array, mode: String) -> String:
 func load_report(item: Dictionary) -> void:
 	if busy:
 		return
-	var payload: Dictionary = {"action":"report","class_id":selected_class.id,"lesson_id":item.id}
-	if not report_mode.is_empty():
-		payload.mode = report_mode
-	if not report_completion.is_empty():
-		payload.completion = report_completion
-	if not report_student.is_empty():
-		payload.student_id = report_student
+	var payload := _teacher_report_payload(item)
 	if teacher:
 		# This explicit action also opens reports from Home/lesson details.
 		# Background refreshes use _teacher_load_report directly and retain its
@@ -1908,7 +2120,9 @@ func load_report(item: Dictionary) -> void:
 
 func report_line(item: Dictionary) -> String:
 	var read_done: bool = item.reading != null and item.reading.complete
-	var result := "Pagtataya: hindi pa naitala"
+	var dated := not report_date_from.is_empty() or not report_date_to.is_empty()
+	var missing := "walang tala sa napiling petsa" if dated else "hindi pa naitala"
+	var result := "Pagtataya: " + missing
 	if report.lesson.content.questions.is_empty():
 		result = "Mga laro:" if not report.lesson.content.get("activities", []).is_empty() else "Pagbasa lamang · walang pagtataya"
 	elif item.attempt != null and item.attempt.get("pending_sync", false):
@@ -1924,11 +2138,16 @@ func report_line(item: Dictionary) -> String:
 				result += "\n" + activity_summary(recorded)
 				found = true
 		if not found:
-			result += "\n" + str(activity_ui.NAMES[a.mode]) + " · hindi pa nasisimulan"
-	return ("Larong walang babasahin" if report.lesson.content.get("kind", "lesson") == "game" else ("Pagbasa: natapos" if read_done else "Pagbasa: hindi pa natapos")) + "\n" + result
+			result += "\n" + str(activity_ui.NAMES[a.mode]) + " · " + (missing if dated else "hindi pa nasisimulan")
+	var reading_status := "Pagbasa: natapos" if read_done else ("Pagbasa: " + missing if dated and item.reading == null else "Pagbasa: hindi pa natapos")
+	return ("Larong walang babasahin" if report.lesson.content.get("kind", "lesson") == "game" else reading_status) + "\n" + result
 
 func show_report_detail() -> void:
 	var item: Dictionary = report.selected_student
+	if not report_date_from.is_empty():
+		label("Mula " + report_date_from, 23, MUTED)
+	if not report_date_to.is_empty():
+		label("Hanggang " + report_date_to, 23, MUTED)
 	card(item.first_name + " " + item.last_name, item.username + "\n" + report_line(item))
 	for recorded in item.get("activity_attempts", []):
 		card(str(activity_ui.NAMES[recorded.mode]), activity_summary(recorded))
@@ -2024,7 +2243,7 @@ func system_back() -> void:
 	back()
 
 func back() -> void:
-	if (teacher and (route not in _tab_routes() or (route == "reports" and not report.is_empty()))) or route in ["reader","question","review","overview","editor","preview","publish","report_detail"]:
+	if (teacher and (route not in _tab_routes() or (route == "reports" and report.has("lesson")))) or route in ["reader","question","review","overview","editor","preview","publish","report_detail"]:
 		navigate(-1)
 	else:
 		navigate(0)
@@ -2198,6 +2417,12 @@ func _clear_teacher_cache() -> void:
 	_teacher_report_request = {}
 	_teacher_report_loading = ""
 	_teacher_report_views.clear()
+	report_mode = ""
+	report_completion = ""
+	report_student = ""
+	report_topic = ""
+	report_date_from = ""
+	report_date_to = ""
 	_teacher_scroll.clear()
 	_teacher_restoring_scroll = false
 	_teacher_view_key = ""
@@ -2207,8 +2432,8 @@ func _clear_teacher_cache() -> void:
 
 func _teacher_key() -> String:
 	var key := str(selected_class.get("id", "")) + ":" + route
-	if route in ["reports", "report_detail"] and not report.is_empty():
-		key += ":" + str(report.lesson.id)
+	if route in ["reports", "report_detail"] and report.has("lesson"):
+		key += ":" + str(report.lesson.get("id", ""))
 	return key
 
 func _teacher_classes_payload() -> Dictionary:
@@ -2251,8 +2476,11 @@ func _teacher_present_refresh() -> void:
 func _build_teacher_toolbar() -> void:
 	_teacher_toolbar = HBoxContainer.new()
 	_teacher_toolbar.name = "TeacherRefreshBar"
+	_teacher_toolbar.alignment = BoxContainer.ALIGNMENT_END
+	_teacher_toolbar.add_theme_constant_override("separation", 8)
 	# Outside replaceable paper content, within the same scrolling margin.
 	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 12)
 	var parent: Node = shell.content.get_parent()
 	parent.remove_child(shell.content)
 	parent.add_child(column)
@@ -2391,13 +2619,24 @@ func _refresh_teacher() -> void:
 	if was_loading or before != data or before_classes != classes or _teacher_view_key != _teacher_key():
 		_teacher_present_refresh()
 	_update_teacher_read_status()
-	if view == "reports" and (not report.is_empty() or not _teacher_report_request.is_empty()):
-		var report_payload: Dictionary = _teacher_report_payload(report.lesson) if not report.is_empty() else _teacher_report_request
-		if force or not teacher_data.fresh(report_payload):
+	if view == "reports":
+		var report_payload := _teacher_report_request
+		if report_payload.is_empty():
+			report_payload = _teacher_report_payload({})
+		if force or report.is_empty() or not teacher_data.fresh(report_payload):
 			await _teacher_load_report(report_payload, force)
 
 func _teacher_report_payload(item: Dictionary) -> Dictionary:
-	var payload := {"action":"report", "class_id":selected_class.id, "lesson_id":item.id}
+	var payload := {"action":"report", "class_id":selected_class.id}
+	if not report_date_from.is_empty():
+		payload.date_from = report_date_from
+	if not report_date_to.is_empty():
+		payload.date_to = report_date_to
+	if item.is_empty():
+		if not report_topic.is_empty():
+			payload.topic = report_topic
+		return payload
+	payload.lesson_id = item.id
 	if not report_mode.is_empty():
 		payload.mode = report_mode
 	if not report_completion.is_empty():
@@ -2456,13 +2695,16 @@ func _teacher_restore_scroll(key: String) -> void:
 
 func _teacher_save_class_view() -> void:
 	if not selected_class.is_empty():
-		_teacher_report_views[str(selected_class.id)] = {"mode":report_mode, "completion":report_completion, "student":report_student, "request":_teacher_report_request.duplicate(true)}
+		_teacher_report_views[str(selected_class.id)] = {"mode":report_mode, "completion":report_completion, "student":report_student, "topic":report_topic, "date_from":report_date_from, "date_to":report_date_to, "request":_teacher_report_request.duplicate(true)}
 
 func _teacher_restore_class_view() -> void:
 	var view: Dictionary = _teacher_report_views.get(str(selected_class.get("id", "")), {})
 	report_mode = view.get("mode", "")
 	report_completion = view.get("completion", "")
 	report_student = view.get("student", "")
+	report_topic = view.get("topic", "")
+	report_date_from = view.get("date_from", "")
+	report_date_to = view.get("date_to", "")
 	_teacher_report_request = view.get("request", {}).duplicate(true)
 	_teacher_report_key = teacher_data.key(_teacher_report_request) if not _teacher_report_request.is_empty() else ""
 	_teacher_report_loading = ""

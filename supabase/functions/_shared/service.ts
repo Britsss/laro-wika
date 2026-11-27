@@ -3,7 +3,7 @@ import { AppError, assertPassword, digest, normalizeUsername, requireUuid, stude
 export type RecordData = Record<string, any>;
 export interface Store {
   one(table: string, filters: RecordData): Promise<RecordData | null>;
-  many(table: string, filters?: RecordData): Promise<RecordData[]>;
+  many(table: string, filters?: RecordData, pageKey?: string): Promise<RecordData[]>;
   insert(table: string, row: RecordData): Promise<RecordData>;
   update(table: string, filters: RecordData, values: RecordData): Promise<void>;
   rpc(name: string, args: RecordData): Promise<any>;

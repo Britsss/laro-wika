@@ -59,6 +59,8 @@ func gallery() -> void:
 					w.open_lesson(lesson), "Tingnan ang laro" if ready else "Tapusin muna ang pagbasa")
 
 func open(lesson: Dictionary, a: Dictionary, is_preview := false) -> void:
+	if not is_preview and not w.allow_lesson(lesson):
+		return
 	if not is_preview and lesson.get("_unavailable", false):
 		w.open_lesson(lesson)
 		return
@@ -86,12 +88,16 @@ func ready() -> void:
 	elif heading != str(w.lesson.content.title):
 		description = str(w.lesson.content.title) + "\n" + description
 	w.card(heading, description)
+	var instructions := str(activity.instructions)
 	if not preview and Backend.offline_enabled():
 		var offline_status: String = Backend.offline_store.status(w.lesson.id)
 		if not offline_status.is_empty():
 			w.label(offline_status, 23)
-		if activity.mode == "time_attack" and Backend.offline_store.offline:
-			w.label("Offline na pagsasanay · lokal na oras lamang, walang marka.", 25)
+	if activity.mode == "time_attack" and Backend.offline_enabled() and Backend.offline_store.offline:
+		const OFFLINE_RULES := "Offline na pagsasanay. May 20 segundo bawat tanong, walang marka."
+		w.label(OFFLINE_RULES, 25)
+		if not w.teacher and not preview:
+			w.narration_control("Pakinggan ang panuto", instructions + "\n" + OFFLINE_RULES)
 			w.button("Magsanay offline · 20 segundo", func(): start(true))
 			return
 	var completed_practice: bool = record.get("complete", false) and record.get("kind") == "practice"
@@ -100,7 +106,11 @@ func ready() -> void:
 	if preview:
 		w.label("SILIP LAMANG · Walang isusulat sa tala ng mag-aaral.", 23)
 	if activity.mode == "time_attack":
-		w.label("20 segundo bawat tanong. Walang dagdag-puntos sa bilis. Maaaring pumili ng hiwalay na pagsasanay na walang oras.", 25)
+		const TIMED_RULES := "20 segundo bawat tanong. Walang dagdag-puntos sa bilis. Maaaring pumili ng hiwalay na pagsasanay na walang oras."
+		w.label(TIMED_RULES, 25)
+		instructions += "\n" + TIMED_RULES
+	if not w.teacher and not preview:
+		w.narration_control("Pakinggan ang panuto", instructions)
 	if activity.get("legacy", false):
 		w.button("Magsanay muli · walang bagong marka", func(): start(true))
 	elif record.get("complete", false) and not preview:
@@ -120,6 +130,8 @@ func legacy_practice(lesson: Dictionary) -> void:
 	open(lesson,{"id":"legacy-pili","legacy":true,"mode":"multiple_choice","title":"Pili-salita","instructions":"Magsanay muli. Hindi nito babaguhin ang unang resulta.","items":items})
 
 func start(practice: bool) -> void:
+	if not preview:
+		Narration.stop()
 	if preview:
 		record = {"id":"preview", "answers":[], "state":"active", "kind":"practice", "complete":false, "total":activity.items.size()}
 		feedback_index = -1

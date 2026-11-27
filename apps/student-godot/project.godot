@@ -27,6 +27,13 @@ Presentation="*res://scripts/Presentation.gd"
 GameAudio="*res://scripts/GameAudio.gd"
 Backend="*res://scripts/Backend.gd"
 Notifications="*res://scripts/Notifications.gd"
+LocalSpeech="*res://scripts/LocalSpeech.gd"
+Narration="*res://scripts/Narration.gd"
+
+[audio]
+
+driver/enable_input.windows=true
+driver/enable_input.android=true
 
 [display]
 
@@ -40,7 +47,7 @@ window/handheld/orientation=1
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/filipino_speech/plugin.cfg", "res://addons/secure_session/plugin.cfg")
+enabled=PackedStringArray("res://addons/secure_session/plugin.cfg")
 
 [gui]
 

@@ -132,14 +132,14 @@ func configure(spec: Dictionary, teacher: bool) -> void:
 
 func _format_label(label: Label, role: String, ink: Color) -> void:
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	label.add_theme_font_override("font", TYPE.font(role))
+	label.add_theme_font_override("font", TYPE.font(role, 2.0))
 	label.add_theme_color_override("font_color", ink)
 
 func _style_action(button: Button, ink: Color, filled: bool) -> void:
 	# The modal owns these styles so a resize can update every button state.
 	button.set_meta("motion_bound", true)
 	button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	button.add_theme_font_override("font", TYPE.font("button"))
+	button.add_theme_font_override("font", TYPE.font("button", 2.0))
 	var normal := ink if filled else paper
 	var hover := ink.darkened(0.09) if filled else paper.lerp(ink, 0.08)
 	var pressed_style := _box(hover.lerp(ink, 0.15), ink, 13)

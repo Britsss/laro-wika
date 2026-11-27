@@ -168,6 +168,11 @@ func run() -> void:
 	root.get_node("Notifications").reset()
 	ws.queue_free()
 	var page: int = content.pages.size()-1
+	var skipped: Dictionary = store.queue_write({"action":"reading","lesson_id":lesson_id,"operation_id":uuid(),"page":page,"complete":true})
+	check(skipped.get("error",{}).get("code") == "lesson_locked","offline rejects skipping the preceding lesson")
+	var predecessor: Dictionary = store.view().lessons[1]
+	check(not store.queue_write({"action":"reading","lesson_id":predecessor.id,"operation_id":uuid(),"page":predecessor.content.pages.size()-1,"complete":true}).has("error"),"preceding downloaded lesson opens after local completion")
+	check(store.view()._confirmed_rewards == {"stars":0,"xp":0},"offline completions do not change confirmed reward totals")
 	queue(store, "reading", {"page":page,"complete":true})
 	check(store.view().reading.any(func(r): return r.lesson_id == lesson_id and r.complete), "local reading unlocks linked games")
 	var games = load("res://scripts/LearningWorkspace.gd").new()
@@ -247,6 +252,8 @@ func run() -> void:
 	check(calls.filter(func(c): return c.action == "start_activity" and c.operation_id == frozen.operation_id).size() == 1, "lost start is not created twice")
 	data = await reopened.refresh(send)
 	check(data.activity_attempts.filter(func(r): return r.lesson_id == lesson_id and r.complete).size() == 8, "all eight completed on server")
+	check(data._confirmed_rewards.xp == 90 and data._confirmed_rewards.stars >= 6, "sync grants distinct reading and assessment rewards")
+	check(reopened.view()._confirmed_rewards == data._confirmed_rewards, "reopening the result cannot duplicate rewards")
 	for record in data.activity_attempts:
 		if record.lesson_id == lesson_id:
 			check(record.score == null if record.kind == "practice" else record.score != null, "server confirms " + record.mode + " grading policy")
