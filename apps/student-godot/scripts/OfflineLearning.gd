@@ -24,7 +24,7 @@ func open(storage: Object, url: String, identity: String) -> void:
 	state = {"version":1, "url":url, "user_id":identity, "profile":{}, "class":{}, "workspace":{}, "downloads":{}, "queue":[], "bindings":{}, "blocked":false, "conflicts":[]}
 	var raw: String = vault.loadLearning(partition)
 	if raw.is_empty():
-		if vault.has_method("hasLearning") and vault.hasLearning(partition):
+		if (OS.has_feature("android") or vault.has_method("hasLearning")) and vault.hasLearning(partition):
 			storage_error = "Hindi mabasa ang naka-save na gawain. Huwag i-clear ang app storage; lumapit sa guro."
 		return
 	var saved: Variant = decode(raw)

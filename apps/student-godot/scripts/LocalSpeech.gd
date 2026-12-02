@@ -23,6 +23,7 @@ var _permission_id := -1
 var _android_paused := false
 var _start_on_resume := false
 var _input_open := false
+var _android_microphone: Object
 var _input_rate := 0
 var _frames := PackedVector2Array()
 var _frame_limit := 0
@@ -41,11 +42,14 @@ func _ready() -> void:
 	if OS.get_name() == "Android":
 		# Run on the CPU across Android GPU vendors.
 		ProjectSettings.set_setting("audio/input/transcribe/use_gpu", false)
+		if Engine.has_singleton("AndroidMicrophone"):
+			_android_microphone = Engine.get_singleton("AndroidMicrophone")
 		get_tree().on_request_permissions_result.connect(_on_permission_result)
 
 
 func available() -> bool:
-	return OS.get_name() in ["Windows", "Android"] and ClassDB.class_exists("SpeechToText") and FileAccess.file_exists(MODEL_PATH)
+	var can_capture := OS.get_name() == "Windows" or _android_microphone != null
+	return can_capture and ClassDB.class_exists("SpeechToText") and FileAccess.file_exists(MODEL_PATH)
 
 func narration_blocked() -> bool:
 	return _request_id >= 0 or _permission_id >= 0
@@ -76,11 +80,6 @@ func start(id: int, answer_capture := false) -> void:
 func _on_permission_result(permission: String, granted: bool) -> void:
 	if permission != RECORD_AUDIO:
 		return
-	if granted and OS.get_name() == "Android" and not _input_open:
-		# Godot 4.7.2 starts the Android driver before emitting permission granted.
-		# Mark it active through AudioServer so we can stop it even for stale requests.
-		AudioServer.set_input_device_active(true)
-		AudioServer.set_input_device_active(false)
 	var id := _permission_id
 	_permission_id = -1
 	if id < 0 or _request_id != id:
@@ -97,12 +96,14 @@ func _open_input(id: int) -> void:
 	if _android_paused:
 		_start_on_resume = true
 		return
-	if AudioServer.set_input_device_active(true) != OK:
-		AudioServer.set_input_device_active(false)
-		_fail(id, "audio")
-		return
-	_input_open = true
-	_input_rate = roundi(AudioServer.get_input_mix_rate())
+	if _android_microphone != null:
+		_input_rate = _android_microphone.startCapture()
+		_input_open = _input_rate > 0
+	elif AudioServer.set_input_device_active(true) == OK:
+		_input_open = true
+		_input_rate = roundi(AudioServer.get_input_mix_rate())
+	else:
+		_input_rate = 0
 	if _input_rate <= 0:
 		_fail(id, "audio")
 		return
@@ -171,9 +172,18 @@ func _process(_delta: float) -> void:
 
 
 func _drain_capture() -> void:
-	var count := mini(AudioServer.get_input_frames_available(), _frame_limit - _frames.size())
-	if count > 0:
-		_frames.append_array(AudioServer.get_input_frames(count))
+	var remaining := _frame_limit - _frames.size()
+	if remaining <= 0:
+		return
+	if _android_microphone != null:
+		var pcm: PackedByteArray = _android_microphone.readCapture(remaining)
+		for offset in range(0, pcm.size(), 2):
+			var sample := pcm.decode_s16(offset) / 32768.0
+			_frames.append(Vector2(sample, sample))
+	else:
+		var count := mini(AudioServer.get_input_frames_available(), remaining)
+		if count > 0:
+			_frames.append_array(AudioServer.get_input_frames(count))
 
 
 func _answer_endpoint() -> String:
@@ -228,7 +238,10 @@ func _reset_request() -> void:
 
 func _close_input() -> void:
 	if _input_open:
-		AudioServer.set_input_device_active(false)
+		if _android_microphone != null:
+			_android_microphone.stopCapture()
+		else:
+			AudioServer.set_input_device_active(false)
 		_input_open = false
 
 

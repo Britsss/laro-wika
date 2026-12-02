@@ -30,7 +30,10 @@ func offline_enabled() -> bool:
 	return offline_store != null
 
 func _open_offline_store() -> void:
-	if _vault == null or not _vault.has_method("saveLearning") or user_id.is_empty():
+	if _vault == null or user_id.is_empty():
+		return
+	# Android plugin methods are callable through JNI but are not reflected by has_method().
+	if not OS.has_feature("android") and not _vault.has_method("saveLearning"):
 		return
 	var expected := (base_url + "\n" + user_id).sha256_text()
 	if offline_store == null or offline_store.partition != expected:

@@ -22,7 +22,7 @@ config/icon="res://assets/app-icon.png"
 [audio]
 
 driver/enable_input.windows=true
-driver/enable_input.android=true
+driver/enable_input.android=false
 
 [autoload]
 
