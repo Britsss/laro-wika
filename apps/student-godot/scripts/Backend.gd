@@ -382,7 +382,7 @@ func learning(body: Dictionary) -> Dictionary:
 			else:
 				result = me
 		else:
-			result = await store.refresh(_learning_raw)
+			result = await store.refresh(_learning_raw, body.get("retry_conflicts", false))
 			if result.get("error", {}).get("code") == "not_allowed":
 				store.lock()
 				clear_session()
@@ -393,7 +393,7 @@ func learning(body: Dictionary) -> Dictionary:
 		return await _learning_raw(body)
 	# A disconnected device never extends an authoritative Time Attack deadline.
 	if store.offline and body.action in ["submit_activity", "advance_activity", "resume_activity"]:
-		var timed: Dictionary = store.find_record(store.view(), "activity_attempts", body.lesson_id, body.get("activity_id", ""))
+		var timed: Dictionary = store.find_attempt(store.view(), "activity_attempts", body)
 		if timed.get("mode") == "time_attack" and timed.get("kind") == "assessment":
 			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
 	_offline_busy = true

@@ -705,14 +705,14 @@ func _progress_connection() -> void:
 		var store = Backend.offline_store
 		if store.offline:
 			copy(w.body, "Offline · Mula sa na-save na tala ng klase", _progress_size()).name = "ProgressOffline"
-		if store.pending_count() > 0:
-			copy(w.body, "%d kahilingan ang naka-save sa device at naghihintay ng sync." % store.pending_count(), _progress_size())
+		if store.waiting_count() > 0:
+			copy(w.body, "%d kahilingan ang naka-save sa device at naghihintay ng sync." % store.waiting_count(), _progress_size())
 		for conflict in store.state.get("conflicts", []):
 			copy(w.body, str(conflict), _progress_size())
 		var error: String = store.storage_error if not store.storage_error.is_empty() else store.download_error
 		if not error.is_empty():
 			copy(w.body, error, _progress_size())
-		w.button("Suriin at mag-sync muli", w.refresh, true).name = "ProgressSync"
+		w.button("Suriin at mag-sync muli", w.retry_sync, true).name = "ProgressSync"
 	if Backend.fixture_mode:
 		w.label("LOCAL FIXTURE · FICTIONAL CONTENT", 18, w.accent())
 

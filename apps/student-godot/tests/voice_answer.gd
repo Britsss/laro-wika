@@ -14,6 +14,16 @@ class MemoryVault:
 		saved = content
 		return true
 
+class SpeechStub extends Node:
+	func available() -> bool:
+		return true
+
+	func start_spoken_answer(_id: int) -> void:
+		pass
+
+	func cancel(_id: int) -> void:
+		pass
+
 func _initialize() -> void:
 	run.call_deferred()
 
@@ -52,8 +62,69 @@ func run() -> void:
 	check(speech._answer_endpoint() == "silence", "Five seconds without speech yields a retryable capture error")
 	await check_pending_voice("typed_answer")
 	await check_pending_voice("spoken_answer")
+	await check_spoken_round()
 	print("Voice endpoint and receipt checks, failures: ", failures)
 	quit(1 if failures else 0)
+
+func check_spoken_round() -> void:
+	root.get_node("GameAudio").set_preference("music", false, false)
+	var ws = load("res://scripts/LearningWorkspace.gd").new()
+	root.add_child(ws)
+	var session = ws.read_aloud
+	session.adapter.queue_free()
+	session.adapter = SpeechStub.new()
+	session.add_child(session.adapter)
+	session.disclosed = true
+	ws.loading = false
+	ws.selected_class = {"id":"fictional-class", "name":"Filipino 6"}
+	ws.route = "activity_play"
+	ws.data = {"voice_answers":true}
+	ws.lesson = {"id":"lesson", "content":{"title":"Talasalitaan"}}
+	ws.activity_ui.activity = {"id":"spoken", "mode":"spoken_answer", "items":[{"prompt":"Salitang huhulaan"}, {"prompt":"Susunod na salita"}]}
+	var attempt := {"id":"attempt", "state":"active", "kind":"assessment", "answers":[], "complete":false, "total":2}
+	ws.activity_ui.record = attempt
+	ws.render()
+	session.start()
+	var id: int = session.request_id
+	session._on_state(id, "listening")
+	ws.render()
+	check(session.state == "listening" and session.request_id == id, "Rebuilding the same round preserves microphone capture")
+	session._on_error(id, "silence")
+	ws.render()
+	check(has_text(ws, "Hindi malinaw ang narinig"), "A failed recording keeps its explanation after a rebuild")
+	var retry := attempt.duplicate(true)
+	retry.voice_retry_index = 0
+	session.start()
+	session.state = "result"
+	session.transcript = "iba"
+	check(session.take_answer() == "iba", "The transcript is available for one submission")
+	ws.render()
+	check(session.state == "checking" and session.take_answer().is_empty(), "Rebuilding while grading cannot submit the transcript twice")
+	session.finish_answer_check()
+	await ws.activity_ui.accept_voice({"voice_retry":true, "activity_attempt":retry})
+	check(has_text(ws, "Hindi tugma ang nakilalang sagot"), "Rejected recognition explains why the student should retry")
+	session.start()
+	ws.busy = true
+	session._on_result(session.request_id, "salita")
+	ws.busy = false
+	ws.render()
+	check(has_text(ws, "Hindi nasuri ang sagot"), "A check that cannot start leaves a visible explanation")
+	var next := retry.duplicate(true)
+	next.answers = [{"input_method":"voice", "correct":true}]
+	ws.activity_ui.accept({"activity_attempt":next})
+	ws.render()
+	check(session.state == "idle" and session.request_id != id and has_text(ws, "Susunod na salita"), "A new round gets a fresh speech session")
+	ws.queue_free()
+	await process_frame
+	await process_frame
+
+func has_text(node: Node, phrase: String) -> bool:
+	if node is Label and node.is_visible_in_tree() and phrase in node.text:
+		return true
+	for child in node.get_children():
+		if has_text(child, phrase):
+			return true
+	return false
 
 func check_pending_voice(mode: String) -> void:
 	var vault := MemoryVault.new()

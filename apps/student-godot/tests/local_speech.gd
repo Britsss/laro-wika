@@ -65,7 +65,17 @@ func run() -> void:
 	if not await worker_finishes(speech) or events.size() != 2 or events[1] != {"id": 3, "code": "silence"}:
 		fail("Silence did not produce the expected error.")
 		return
-	print("Local Whisper: recorded Filipino, permission handling, cancellation, retry and silence passed.")
+	speech._request_id = 4
+	speech._short_answer = true
+	speech._begin_transcription(4, frames, clip.mix_rate)
+	if not await worker_finishes(speech) or events.size() != 3 or events[2].id != 4:
+		fail("Spoken-answer recognition did not return exactly one result.")
+		return
+	var short_answer := " ".join(Text.tokens(str(events[2].get("transcript", ""))))
+	if not short_answer.contains(" ".join(Text.tokens(args[1]))):
+		fail("The shorter audio window lost expected words from the recorded sample. Result: " + str(events[2]))
+		return
+	print("Local Whisper: recorded Filipino, short answers, permission handling, cancellation, retry and silence passed.")
 	quit(0)
 
 

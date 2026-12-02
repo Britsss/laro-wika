@@ -6,6 +6,7 @@ var adapter: Node
 var context := ""
 var passages := PackedStringArray()
 var dictating_answer := false
+var short_answer := false
 var passage := 0
 var state := "idle"
 var transcript := ""
@@ -38,10 +39,31 @@ func configure(key: String, text: String) -> void:
 func active() -> bool:
 	return state in ["preparing", "permission", "listening", "processing"]
 
-func configure_answer(key: String) -> void:
+func configure_answer(key: String, spoken := false) -> void:
+	if dictating_answer and context == key and short_answer == spoken:
+		return
 	clear()
 	context = key
 	dictating_answer = true
+	short_answer = spoken
+
+func take_answer() -> String:
+	if not dictating_answer or state != "result":
+		return ""
+	state = "checking"
+	var answer := transcript
+	transcript = ""
+	return answer
+
+func finish_answer_check(code := "") -> void:
+	if state != "checking":
+		return
+	if code.is_empty():
+		cancel()
+	else:
+		state = "error"
+		error_code = code
+		changed.emit()
 
 func awaiting_android_permission() -> bool:
 	return OS.get_name() == "Android" and state == "permission"
@@ -73,7 +95,9 @@ func start() -> void:
 	state = "preparing"
 	deadline = Time.get_ticks_msec() + 30000
 	changed.emit()
-	if dictating_answer and adapter.has_method("start_answer"):
+	if short_answer and adapter.has_method("start_spoken_answer"):
+		adapter.start_spoken_answer(request_id)
+	elif dictating_answer and adapter.has_method("start_answer"):
 		adapter.start_answer(request_id)
 	else:
 		adapter.start(request_id)
@@ -99,6 +123,7 @@ func clear() -> void:
 	cancel()
 	context = ""
 	dictating_answer = false
+	short_answer = false
 	passages.clear()
 	passage = 0
 

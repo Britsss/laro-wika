@@ -6,12 +6,14 @@ signal error(request_id: int, code: String)
 signal capture_requested
 
 const MODEL_PATH := "res://addons/local_speech/bin/ggml-base-q5_1.bin"
+const SpeechText = preload("res://scripts/ReadAloudText.gd")
 const RECORD_AUDIO := "android.permission.RECORD_AUDIO"
 const CAPTURE_SECONDS := 30
 const INPUT_TIMEOUT_MS := 2000
 const MODEL_RATE := 16000
 const AUDIO_ENERGY_THRESHOLD := 0.000004
 const ANSWER_CAPTURE_SECONDS := 10
+const ANSWER_MODEL_CONTEXT := 1024
 const ANSWER_WINDOW_MS := 20
 const ANSWER_ONSET_WINDOWS := 8
 const ANSWER_MIN_LOUD_WINDOWS := 5
@@ -30,7 +32,9 @@ var _frame_limit := 0
 var _recorded_until := 0
 var _input_deadline := 0
 var _worker: Thread
+var _recognizer: Node
 var _answer_capture := false
+var _short_answer := false
 var _answer_offset := 0
 var _answer_recent := 0
 var _answer_has_speech := false
@@ -55,7 +59,7 @@ func narration_blocked() -> bool:
 	return _request_id >= 0 or _permission_id >= 0
 
 
-func start(id: int, answer_capture := false) -> void:
+func start(id: int, answer_capture := false, short_answer := false) -> void:
 	if not available():
 		error.emit(id, "unavailable")
 		return
@@ -64,6 +68,7 @@ func start(id: int, answer_capture := false) -> void:
 		return
 	_request_id = id
 	_answer_capture = answer_capture
+	_short_answer = short_answer
 	capture_requested.emit()
 	if OS.get_name() == "Android" and RECORD_AUDIO not in OS.get_granted_permissions():
 		_permission_id = id
@@ -142,6 +147,7 @@ func _process(_delta: float) -> void:
 		if not _worker.is_alive():
 			var result: Dictionary = _worker.wait_to_finish()
 			_worker = null
+			_recognizer = result.get("recognizer", _recognizer)
 			var id := _request_id
 			_reset_request()
 			set_process(false)
@@ -160,7 +166,10 @@ func _process(_delta: float) -> void:
 	elif _answer_capture and _input_open:
 		match _answer_endpoint():
 			"silence": _fail(_request_id, "silence")
-			"stop": stop(_request_id)
+			"stop":
+				if _short_answer and OS.is_debug_build():
+					print("SPOKEN_ANSWER id=%d auto_stop_at_ms=%d quiet_ms=%d" % [_request_id, now, _answer_quiet * ANSWER_WINDOW_MS])
+				stop(_request_id)
 			_:
 				if now >= _recorded_until or _frames.size() >= _frame_limit:
 					if _answer_has_speech:
@@ -215,7 +224,7 @@ func _begin_transcription(id: int, recorded: PackedVector2Array, input_rate: int
 		_fail(id, "audio")
 		return
 	_worker = Thread.new()
-	if _worker.start(_transcribe.bind(recorded, input_rate)) != OK:
+	if _worker.start(_transcribe.bind(recorded, input_rate, _recognizer, _short_answer, id)) != OK:
 		_worker = null
 		_fail(id, "recognizer")
 		return
@@ -231,6 +240,7 @@ func _fail(id: int, code: String) -> void:
 func _reset_request() -> void:
 	_request_id = -1
 	_answer_capture = false
+	_short_answer = false
 	_start_on_resume = false
 	_close_input()
 	_frames.clear()
@@ -245,26 +255,50 @@ func _close_input() -> void:
 		_input_open = false
 
 
-static func _transcribe(recorded: PackedVector2Array, input_rate: int) -> Dictionary:
+static func _transcribe(recorded: PackedVector2Array, input_rate: int, engine: Node, short_answer: bool, id: int) -> Dictionary:
 	var samples := _to_model_samples(recorded, input_rate)
 	if not _contains_audio(samples):
 		return {"code": "silence"}
-	var engine := ClassDB.instantiate("SpeechToText") as Node
+	var debug_timing := short_answer and OS.is_debug_build()
+	var init_ms := 0
 	if engine == null:
-		return {"code": "unavailable"}
-	var model := load(MODEL_PATH)
-	if model == null:
-		engine.free()
-		return {"code": "unavailable"}
-	engine.set("language", ClassDB.class_get_integer_constant("SpeechToText", "Tagalog"))
-	engine.set("language_model", model)
-	var tokens: Array = engine.call("transcribe", samples, "", 0)
-	var failed := engine.has_method("get_last_error") and not str(engine.call("get_last_error")).is_empty()
-	engine.free()
-	if tokens.is_empty():
-		return {"code": "recognizer" if failed else "silence"}
-	var transcript := str(tokens[0]).strip_edges().left(4096)
+		var init_start := Time.get_ticks_msec()
+		engine = ClassDB.instantiate("SpeechToText") as Node
+		if engine == null:
+			return {"code": "unavailable"}
+		var model := load(MODEL_PATH)
+		if model == null:
+			engine.free()
+			return {"code": "unavailable"}
+		engine.set("language", ClassDB.class_get_integer_constant("SpeechToText", "Tagalog"))
+		engine.set("language_model", model)
+		init_ms = Time.get_ticks_msec() - init_start
+		if _recognizer_failed(engine):
+			engine.free()
+			return {"code": "recognizer"}
+	var audio_context := ANSWER_MODEL_CONTEXT if short_answer else 0
+	var transcribe_start := Time.get_ticks_msec()
+	var result := _recognize(engine, samples, audio_context)
+	var used_full_window := audio_context > 0 and SpeechText.tokens(result.get("transcript", "")).is_empty()
+	if used_full_window:
+		result = _recognize(engine, samples, 0)
+	if debug_timing:
+		var now := Time.get_ticks_msec()
+		print("SPOKEN_ANSWER id=%d decoded_at_ms=%d model_init_ms=%d decode_ms=%d full_window_retry=%s" % [id, now, init_ms, now - transcribe_start, used_full_window])
+	result.recognizer = engine
+	return result
+
+
+static func _recognize(engine: Node, samples: PackedFloat32Array, audio_context: int) -> Dictionary:
+	var tokens: Array = engine.call("transcribe", samples, "", audio_context)
+	if _recognizer_failed(engine):
+		return {"code": "recognizer"}
+	var transcript := "" if tokens.is_empty() else str(tokens[0]).strip_edges().left(4096)
 	return {"code": "silence"} if transcript.is_empty() else {"transcript": transcript}
+
+
+static func _recognizer_failed(engine: Node) -> bool:
+	return engine.has_method("get_last_error") and not str(engine.call("get_last_error")).is_empty()
 
 
 static func _to_model_samples(frames: PackedVector2Array, input_rate: int) -> PackedFloat32Array:
@@ -302,8 +336,12 @@ static func _contains_audio(samples: PackedFloat32Array) -> bool:
 func _exit_tree() -> void:
 	_reset_request()
 	if _worker != null:
-		_worker.wait_to_finish()
+		var result: Dictionary = _worker.wait_to_finish()
+		_recognizer = result.get("recognizer", _recognizer)
 		_worker = null
+	if _recognizer != null:
+		_recognizer.free()
+		_recognizer = null
 
 
 func _notification(what: int) -> void:

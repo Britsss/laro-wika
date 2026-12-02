@@ -187,7 +187,8 @@ func _process(_delta: float) -> void:
 		offline_poll = 0.0
 		var timed_play: bool = route == "activity_play" and activity_ui.activity.get("mode") == "time_attack" and activity_ui.record.get("kind") == "assessment" and activity_ui.record.get("state") == "active"
 		var editing_account: bool = route in ["account_password", "workspace_settings"] or route == "profile" and (student_ui.editing_name() or student_ui.editing_avatar())
-		if not teacher and Backend.offline_enabled() and not busy and not dirty and pending.is_empty() and selected_choice < 0 and not timed_play and not editing_account:
+		var recording_answer: bool = read_aloud.dictating_answer and read_aloud.active()
+		if not teacher and Backend.offline_enabled() and not busy and not dirty and pending.is_empty() and selected_choice < 0 and not timed_play and not editing_account and not recording_answer:
 			refresh()
 
 func _notification(what: int) -> void:
@@ -623,7 +624,10 @@ func request(payload: Dictionary, accounts := false) -> Dictionary:
 			notify(success, "success", "Tagumpay", {"persistent":true, "event":"confirmed:" + str(payload.get("operation_id", "")), "once":true})
 	return result
 
-func refresh() -> void:
+func retry_sync() -> void:
+	await refresh(true)
+
+func refresh(retry_parked := false) -> void:
 	if busy:
 		return
 	if teacher:
@@ -637,7 +641,10 @@ func refresh() -> void:
 		data = {}
 		render()
 		return
-	var response := await request({"action": "workspace", "class_id": selected_class.id})
+	var payload := {"action": "workspace", "class_id": selected_class.id}
+	if retry_parked and Backend.offline_enabled():
+		payload.retry_conflicts = true
+	var response := await request(payload)
 	if not is_inside_tree() or response.get("error", {}).get("code", "") == "cancelled":
 		return
 	_student_fresh_until = 0
@@ -927,7 +934,8 @@ func _render_content() -> void:
 	GameAudio.set_context(audio_context, self)
 	if not teacher:
 		Narration.set_context(_narration_context())
-	if route != "reader" or preview or teacher or loading or not pending.is_empty():
+	var keep_answer: bool = not preview and not teacher and not loading and read_aloud.dictating_answer and read_aloud.context == activity_ui.voice_context()
+	if not keep_answer and (route != "reader" or preview or teacher or loading or not pending.is_empty()):
 		read_aloud.clear()
 	var reuse_teacher: bool = teacher and is_instance_valid(shell) and shell.teacher_home
 	var reuse_student: bool = not teacher and is_instance_valid(shell) and shell.student_remake
@@ -1039,8 +1047,8 @@ func _render_content() -> void:
 				student_ui.copy(body, "Offline · Mga na-download na laro lang" if store.offline else "Online · Awtomatikong dina-download ang mga laro", 18 if large_text else 15)
 			elif not student_game_detail():
 				label("Offline · Mga na-download na aralin lang" if store.offline else "Online · Awtomatikong dina-download ang mga aralin", 20, MUTED)
-			if store.pending_count() > 0:
-				label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.pending_count(), 20, MUTED)
+			if store.waiting_count() > 0:
+				label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.waiting_count(), 20, MUTED)
 			for conflict in store.state.get("conflicts", []):
 				label(str(conflict), 20, MUTED)
 			if not store.download_error.is_empty() or not store.storage_error.is_empty():
@@ -1048,7 +1056,7 @@ func _render_content() -> void:
 			if student_game_detail():
 				game_sync_needed = store.offline or store.pending_count() > 0 or not store.download_error.is_empty() or not store.storage_error.is_empty()
 			else:
-				button("Suriin ang download / Mag-sync muli", refresh, true)
+				button("Suriin ang download / Mag-sync muli", retry_sync, true)
 	if Backend.fixture_mode and not _student_home() and not account_page and (teacher or route != "progress"):
 		label("LOCAL FIXTURE · FICTIONAL CONTENT", 18, accent())
 	if loading:
@@ -1156,7 +1164,7 @@ func _render_content() -> void:
 		"review": show_review()
 		"report_detail": show_report_detail()
 	if game_sync_needed:
-		button("Suriin ang download / Mag-sync muli", refresh, true)
+		button("Suriin ang download / Mag-sync muli", retry_sync, true)
 	if not teacher and route in ["overview", "question", "review", "progress", "activity_play", "activity_result"]:
 		show_achievement_notices()
 	_layout()
@@ -1252,14 +1260,14 @@ func show_student_home_status() -> void:
 	var store = Backend.offline_store
 	if store.offline:
 		label("Offline · Mga na-download na aralin lang", 20, MUTED)
-	if store.pending_count() > 0:
-		label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.pending_count(), 20, MUTED)
+	if store.waiting_count() > 0:
+		label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.waiting_count(), 20, MUTED)
 	for conflict in store.state.get("conflicts", []):
 		label(str(conflict), 20, MUTED)
 	if not store.download_error.is_empty() or not store.storage_error.is_empty():
 		label(store.storage_error if not store.storage_error.is_empty() else store.download_error, 20, MUTED)
 	if not has_retry and error_message.is_empty():
-		button("Suriin ang download / Mag-sync muli", refresh, true).custom_minimum_size.y = 48
+		button("Suriin ang download / Mag-sync muli", retry_sync, true).custom_minimum_size.y = 48
 
 func lesson_trail() -> void:
 	if _student_home():

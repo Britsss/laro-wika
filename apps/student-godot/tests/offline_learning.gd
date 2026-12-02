@@ -267,13 +267,56 @@ func run() -> void:
 	await reopened.synchronize(send)
 	var separate: Dictionary = await reopened.refresh(send)
 	check(separate.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == content.activities[1].id).size() == 2, "practice receipt preserves the original assessment record")
+	# Reproduce a saved queue from the older client after another session advanced the game.
+	var activity: Dictionary = content.activities[0]
+	var started: Dictionary = await backend._learning_raw({"action":"start_activity", "lesson_id":lesson_id, "activity_id":activity.id, "practice":true, "operation_id":uuid()})
+	var base := {"lesson_id":lesson_id, "activity_id":activity.id, "attempt_id":started.activity_attempt.id}
+	var first := base.merged({"action":"submit_activity", "operation_id":uuid(), "index":0, "response":activity.items[0].solution})
+	check(not (await backend._learning_raw(first)).has("error"), "server confirms first practice answer")
+	var advance := base.merged({"action":"advance_activity", "operation_id":uuid()})
+	check(not (await backend._learning_raw(advance)).has("error"), "server advances to the second item")
+	await reopened.refresh(send)
+	first.operation_id = uuid()
+	advance.operation_id = uuid()
+	var second := base.merged({"action":"submit_activity", "operation_id":uuid(), "index":1, "response":activity.items[1].solution})
+	check(reopened.queue_write(advance).has("error") and reopened.pending_count() == 0, "an already-active game cannot queue another advance")
+	var parked: Dictionary = reopened.state.duplicate(true)
+	parked.queue = [{"body":first, "wire":first, "conflict":true}, {"body":advance, "conflict":true}, {"body":second, "conflict":true}]
+	parked.conflicts = ["May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server. This request ID belongs to different details."]
+	check(reopened.commit(parked), "older queue with three conflicts saved")
+	await reopened.refresh(send)
+	check(reopened.pending_count() == 3 and reopened.waiting_count() == 0, "automatic refresh leaves old conflicts available for explicit retry")
+	backend.offline_store = reopened
+	var retry_workspace = load("res://scripts/LearningWorkspace.gd").new()
+	root.add_child(retry_workspace)
+	retry_workspace.loading = false
+	retry_workspace.selected_class = backend.classroom
+	retry_workspace.data = reopened.view()
+	for screen in ["progress", "profile"]:
+		retry_workspace.route = screen
+		retry_workspace.render()
+		var buttons: Array = retry_workspace.body.find_children("*", "Button", true, false)
+		var retry_buttons := buttons.filter(func(button): return button.text.contains("Mag-sync muli") or button.name == "ProgressSync")
+		check(retry_buttons.size() == 1, screen + " shows a retry button for parked work")
+		if retry_buttons.size() == 1:
+			retry_buttons[0].pressed.emit()
+			var wait_until := Time.get_ticks_msec() + 5000
+			while retry_workspace.busy and Time.get_ticks_msec() < wait_until:
+				await process_frame
+		var recovered_practice: Dictionary = reopened.find_attempt(reopened.view(), "activity_attempts", second)
+		check(reopened.pending_count() == 0 and reopened.state.conflicts.is_empty() and recovered_practice.complete and recovered_practice.answers.size() == 2, screen + " retries parked work and preserves the two confirmed answers")
+		if screen == "progress":
+			# Profile retries the same queue after the second answer already has a receipt.
+			check(reopened.commit(parked), "older queue restored to exercise the Profile retry")
+	retry_workspace.queue_free()
 	broken_download = true
 	await reopened.refresh(send)
 	check(reopened.valid_download(reopened.state.downloads[lesson_id]) and not reopened.download_error.is_empty(), "interrupted replacement preserves last verified download")
 	broken_download = false
 	# Another device's locked answer wins; rejected local work stays visible for review.
 	var conflict: Dictionary = reopened.state.duplicate(true)
-	conflict.queue.append({"body":{"action":"submit_activity","lesson_id":lesson_id,"activity_id":content.activities[0].id,"attempt_id":data.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == content.activities[0].id)[0].id,"index":0,"response":2,"operation_id":uuid()}})
+	var confirmed: Dictionary = data.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == activity.id)[0]
+	conflict.queue.append({"body":{"action":"submit_activity","lesson_id":lesson_id,"activity_id":activity.id,"attempt_id":confirmed.id,"index":0,"response":(int(confirmed.answers[0].response) + 1) % 3,"operation_id":uuid()}})
 	reopened.commit(conflict)
 	await reopened.synchronize(send)
 	check(reopened.pending_count() == 1 and reopened.state.queue[0].conflict and not reopened.state.conflicts.is_empty(), "confirmed server answer retained and local conflict surfaced")

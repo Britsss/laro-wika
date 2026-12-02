@@ -3,6 +3,10 @@ signal progress
 ## Durable student state. Storage is injected; production uses Android Keystore only.
 const TRANSIENT := ["network", "unconfirmed", "response", "service_unavailable", "provider"]
 const WRITES := ["reading", "start_attempt", "answer", "start_activity", "submit_activity", "advance_activity", "pause_activity", "resume_activity"]
+const ACTIVITY_STATES := {"submit_activity":"active", "advance_activity":"feedback", "pause_activity":"active", "resume_activity":"paused"}
+const CONTROL_STATES := {"advance_activity":"active", "pause_activity":"paused", "resume_activity":"active"}
+const CLASS_CHANGED := "Nagbago ang klase. Hindi ipapadala sa bagong klase ang dating gawain."
+const SYNC_CONFLICT := "May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server."
 const WAITING := "Naka-save sa device · makukuha ang resulta pagkatapos mag-sync."
 var vault: Object
 var partition := ""
@@ -52,7 +56,8 @@ func enroll(profile: Dictionary, classroom: Dictionary) -> bool:
 		next.downloads = {}
 		for entry in next.queue:
 			entry.conflict = true
-		next.conflicts.append("Nagbago ang klase. Hindi ipapadala sa bagong klase ang dating gawain.")
+			entry.class_changed = true
+		next.conflicts.append(CLASS_CHANGED)
 	# Never persist credentials or a teacher/roster profile.
 	next.profile = {}
 	for key in ["id", "username", "first_name", "last_name", "display_name", "avatar_id", "class_id", "must_change_password", "enrollment_confirmed"]:
@@ -69,6 +74,9 @@ func can_restore() -> bool:
 
 func pending_count() -> int:
 	return state.get("queue", []).size()
+
+func waiting_count() -> int:
+	return state.queue.filter(func(entry): return not entry.get("conflict", false)).size()
 
 func has_pending_voice(attempt_id: String) -> bool:
 	var confirmed_id: String = state.bindings.get(attempt_id, attempt_id)
@@ -135,6 +143,13 @@ func find_record(data: Dictionary, collection: String, lesson_id: String, activi
 				found = row
 	return found
 
+func find_attempt(data: Dictionary, collection: String, body: Dictionary) -> Dictionary:
+	var id: String = state.bindings.get(body.attempt_id, body.attempt_id)
+	for row in data.get(collection, []):
+		if row.id == id and row.lesson_id == body.lesson_id and row.get("activity_id", "") == body.get("activity_id", ""):
+			return row
+	return {}
+
 func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 	var lesson: Dictionary = {}
 	for item in data.get("lessons", []):
@@ -165,15 +180,20 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 	var collection := "activity_attempts" if not activity.is_empty() else "attempts"
 	var row := find_record(data, collection, body.lesson_id, body.get("activity_id", ""))
 	if action == "start_activity":
-		row = find_record(data, collection, body.lesson_id, body.activity_id, "practice" if body.get("practice", false) or activity.mode in ["flashcard", "typing"] else "assessment")
+		var practice: bool = body.get("practice", false) or activity.mode in ["flashcard", "typing"]
+		row = find_record(data, collection, body.lesson_id, body.activity_id, "assessment")
+		if practice:
+			row = {}
+			for candidate in data.get(collection, []):
+				if candidate.lesson_id == body.lesson_id and candidate.activity_id == body.activity_id and candidate.kind == "practice" and not candidate.complete:
+					row = candidate
+					break
 	if body.has("attempt_id"):
-		for candidate in data.get(collection, []):
-			if candidate.id == body.attempt_id or candidate.id == state.bindings.get(body.attempt_id, ""):
-				row = candidate
+		row = find_attempt(data, collection, body)
 	if action in ["start_attempt", "start_activity"]:
 		if lesson.content.get("kind", "lesson") != "game" and not find_record(data, "reading", body.lesson_id).get("complete", false):
 			return failure("not_ready", "Tapusin muna ang pagbasa.")
-		if row.is_empty() or (body.get("practice", false) and (not row.get("pending_sync", false) or row.complete)):
+		if row.is_empty():
 			row = {"id":body.get("local_id", body.operation_id),"lesson_id":body.lesson_id,"answers":[],"complete":false,"score":null,"total":lesson.content.get("questions", []).size(),"state":"active"}
 			if not activity.is_empty():
 				row.merge({"activity_id":activity.id,"mode":activity.mode,"kind":"practice" if body.get("practice", false) or activity.mode in ["flashcard", "typing"] else "assessment","total":activity.items.size(),"deadline":null,"remaining_ms":0}, true)
@@ -183,6 +203,8 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 			row.pending_sync = true
 	elif row.is_empty():
 		return failure("not_ready", "Buksan muna ang parehong gawain.")
+	elif ACTIVITY_STATES.has(action) and (row.complete or row.state != ACTIVITY_STATES[action]):
+		return failure("operation_conflict", "Nagbago ang katayuan ng laro. Suriin at ituloy ang parehong gawain.")
 	elif action in ["answer", "submit_activity"]:
 		if int(body.index) != row.answers.size() or row.complete:
 			return failure("operation_conflict", "Naka-lock na ang sagot na ito.")
@@ -202,7 +224,8 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 		row.score = null
 		row.pending_sync = true
 	else:
-		row.state = {"advance_activity":"active","pause_activity":"paused","resume_activity":"active"}.get(action, row.state)
+		row.state = CONTROL_STATES[action]
+		row.pending_sync = true
 	return {"activity_attempt" if not activity.is_empty() else "attempt":row, "pending_sync":row.get("pending_sync", false), "server_time":""}
 
 func queue_write(body: Dictionary) -> Dictionary:
@@ -243,6 +266,43 @@ func synchronize(send: Callable) -> Dictionary:
 	syncing = false
 	return result
 
+func retry_conflicts() -> bool:
+	var next := state.duplicate(true)
+	var changed := false
+	var class_changed: bool = CLASS_CHANGED in next.conflicts
+	for entry in next.queue:
+		if entry.get("conflict", false) and not entry.get("class_changed", class_changed):
+			entry.erase("conflict")
+			changed = true
+	if not changed:
+		return true
+	next.conflicts = [CLASS_CHANGED] if class_changed else []
+	return commit(next)
+
+func reconcile_conflict(send: Callable, wire: Dictionary, rejected: Dictionary) -> Dictionary:
+	if not wire.action in ["answer", "submit_activity"] and not CONTROL_STATES.has(wire.action):
+		return rejected
+	var remote: Dictionary = await send.call({"action":"workspace"})
+	if remote.has("error"):
+		return remote
+	var legacy: bool = wire.action == "answer"
+	var row := find_attempt(remote, "attempts" if legacy else "activity_attempts", wire)
+	if row.is_empty():
+		return rejected
+	if CONTROL_STATES.has(wire.action):
+		# A retry can encounter a transition that is already reflected on the server.
+		if not row.complete and (row.state != CONTROL_STATES[wire.action] or row.get("deadline") != null):
+			return rejected
+	else:
+		var index := int(wire.index)
+		if index < 0 or index >= row.answers.size():
+			return rejected
+		var answer: Dictionary = row.answers[index]
+		var key := "choice" if legacy else "response"
+		if not answer.has(key) or answer[key] != wire.get(key) or answer.get("input_method") != wire.get("input_method"):
+			return rejected
+	return {"attempt" if legacy else "activity_attempt":row}
+
 func _synchronize(send: Callable) -> Dictionary:
 	var results := {}
 	while not state.queue.is_empty():
@@ -268,14 +328,23 @@ func _synchronize(send: Callable) -> Dictionary:
 		if status_result.has("error"):
 			return status_result
 		var result: Dictionary = status_result.result if status_result.get("confirmed", false) else await send.call(entry.wire)
+		if result.get("error", {}).get("code") == "operation_conflict":
+			result = await reconcile_conflict(send, entry.wire, result)
 		if result.has("error"):
 			if result.error.get("code") not in TRANSIENT + ["cancelled", "session_invalid", "session_expired"]:
 				var blocked := state.duplicate(true)
-				# Retain the rejected work and its dependencies, but let other lessons sync.
-				for dependent in blocked.queue:
-					if dependent.body.lesson_id == entry.body.lesson_id and (entry.body.action == "reading" or dependent.body.get("activity_id", "") == entry.body.get("activity_id", "")):
+				var attempt_id: String = entry.wire.get("attempt_id", entry.body.get("local_id", ""))
+				for i in range(queue_index, blocked.queue.size()):
+					var dependent: Dictionary = blocked.queue[i]
+					if dependent.get("conflict", false) or dependent.body.lesson_id != entry.body.lesson_id:
+						continue
+					var local_id: String = dependent.body.get("attempt_id", "")
+					var same_attempt: bool = not attempt_id.is_empty() and state.bindings.get(local_id, local_id) == attempt_id
+					if i == queue_index or entry.body.action == "reading" or same_attempt:
 						dependent.conflict = true
-				blocked.conflicts.append("May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server. " + str(result.error.get("message", "")))
+						dependent.class_changed = false
+				if SYNC_CONFLICT not in blocked.conflicts:
+					blocked.conflicts.append(SYNC_CONFLICT)
 				if not commit(blocked):
 					return failure("offline_storage", download_error)
 				results[entry.body.operation_id] = result
@@ -295,8 +364,10 @@ func _synchronize(send: Callable) -> Dictionary:
 			return failure("offline_storage", download_error)
 	return {"results":results}
 
-func refresh(send: Callable) -> Dictionary:
+func refresh(send: Callable, retry_parked := false) -> Dictionary:
 	# Account validation happens in Backend before this method, including on reconnect.
+	if retry_parked and not retry_conflicts():
+		return failure("offline_storage", download_error)
 	var synced := await synchronize(send)
 	if synced.has("error") and synced.error.get("code") in TRANSIENT:
 		offline = true

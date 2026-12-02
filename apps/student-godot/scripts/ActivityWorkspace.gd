@@ -332,7 +332,7 @@ func play() -> void:
 			var voice := preload("res://scripts/AnswerDictation.gd").new()
 			w.body.add_child(voice)
 			var retry_index: Variant = record.get("voice_retry_index")
-			voice.build(w, written_input, submit_button, "answer/%s/%s/%s" % [activity.id, record.id, index], retry_index != null and int(retry_index) == index)
+			voice.build(w, written_input, submit_button, voice_context(), retry_index != null and int(retry_index) == index)
 	if not preview:
 		w.button("I-pause", func(): control("pause_activity"), true)
 
@@ -759,6 +759,12 @@ func submit() -> void:
 func voice_available() -> bool:
 	return not preview and not w.teacher and w.data.get("voice_answers", false) and w.read_aloud.adapter.available() and (not Backend.offline_enabled() or not Backend.offline_store.offline)
 
+func voice_context() -> String:
+	if w.route != "activity_play" or needs_recovery or typing_answer or record.get("state") != "active" or activity.get("mode") not in ["typed_answer", "spoken_answer"]:
+		return ""
+	return "answer/%s/%s/%s" % [activity.id, record.id, record.answers.size()]
+
+
 func voice_accepted() -> bool:
 	if feedback_index < 0:
 		return false
@@ -771,18 +777,35 @@ func voice_write_pending() -> bool:
 	return w.pending.get("input_method") == "voice" or (Backend.offline_enabled() and Backend.offline_store.has_pending_voice(record.id))
 
 func submit_voice(transcript: String) -> void:
+	var session = w.read_aloud
 	if w.route != "activity_play" or w.busy or not w.pending.is_empty() or record.get("state") != "active" or voice_write_pending():
+		session.finish_answer_check("answer_check")
 		return
 	var answer := transcript.strip_edges().left(300)
 	if answer.is_empty():
+		session.finish_answer_check("silence")
 		return
+	var request_id: int = session.request_id
+	var debug_timing: bool = activity.mode == "spoken_answer" and OS.is_debug_build()
+	var started := Time.get_ticks_msec()
 	var result: Dictionary = await w.write({"action":"submit_activity", "input_method":"voice", "lesson_id":w.lesson.id, "activity_id":activity.id, "attempt_id":record.id, "index":record.answers.size(), "response":answer})
+	if debug_timing:
+		var now := Time.get_ticks_msec()
+		print("SPOKEN_ANSWER id=%d graded_at_ms=%d grading_ms=%d" % [request_id, now, now - started])
 	if result.get("error", {}).get("code") == "cancelled":
 		return
+	if session.request_id == request_id:
+		session.finish_answer_check("answer_check" if result.has("error") else "")
 	if result.has("error") or result.get("voice_pending", false):
 		w.render()
 		return
+	var answers: Array = result.activity_attempt.answers
+	var auto_advance: bool = not result.get("voice_retry", false) and not answers.is_empty() and answers.back().get("correct", false)
+	var advance := Time.get_ticks_msec()
 	await accept_voice(result)
+	if debug_timing and auto_advance and (w.route == "activity_result" or (w.route == "activity_play" and record.state == "active")):
+		var now := Time.get_ticks_msec()
+		print("SPOKEN_ANSWER id=%d displayed_at_ms=%d advance_ms=%d" % [request_id, now, now - advance])
 
 func accept_voice(result: Dictionary) -> void:
 	accept(result)
@@ -806,7 +829,7 @@ func next_item() -> void:
 		feedback_index = -1
 		reset_response()
 		w.render()
-	else:
+	elif record.state == "feedback":
 		await control("advance_activity")
 
 func control(action: String) -> void:

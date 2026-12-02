@@ -261,7 +261,7 @@ func _connection_status() -> void:
 	if not Backend.offline_enabled():
 		return
 	var store = Backend.offline_store
-	var pending_count: int = store.pending_count()
+	var pending_count: int = store.waiting_count()
 	var conflicts: Array = store.state.get("conflicts", [])
 	var error: String = store.storage_error if not store.storage_error.is_empty() else store.download_error
 	if not store.offline and pending_count == 0 and conflicts.is_empty() and error.is_empty():
@@ -275,4 +275,4 @@ func _connection_status() -> void:
 		copy(status, str(conflict))
 	if not error.is_empty():
 		copy(status, error)
-	w.button("Suriin ang download / Mag-sync muli", func(): w.guard(w.refresh), true, status)
+	w.button("Suriin ang download / Mag-sync muli", func(): w.guard(w.retry_sync), true, status)

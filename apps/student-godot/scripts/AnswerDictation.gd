@@ -10,7 +10,6 @@ var finish: Button
 var type_instead: Button
 var context_key: String
 var retry_used := false
-var checking := false
 
 func build(owner_workspace: Control, answer: LineEdit, answer_submit: Button, key: String, used_retry: bool) -> void:
 	workspace = owner_workspace
@@ -22,7 +21,7 @@ func build(owner_workspace: Control, answer: LineEdit, answer_submit: Button, ke
 	submit.hide()
 	add_theme_constant_override("separation", 10)
 	session = workspace.read_aloud
-	session.configure_answer(key)
+	session.configure_answer(key, workspace.activity_ui.activity.mode == "spoken_answer")
 	status = workspace.text_label("", 26)
 	add_child(status)
 	speak = workspace.button("Pindutin para magsalita", func(): session.request_start(workspace, self), false, self)
@@ -41,18 +40,24 @@ func _show_typing() -> void:
 	field.grab_focus.call_deferred()
 
 func _refresh() -> void:
-	if not is_inside_tree() or not visible or session.context != context_key:
+	if not is_inside_tree() or not is_visible_in_tree() or session.context != context_key:
 		return
-	var new_result: bool = session.state == "result" and not checking
-	checking = checking or new_result
+	var answer: String = session.take_answer()
+	var checking: bool = session.state == "checking"
 	speak.visible = not session.active() and not checking
 	finish.visible = session.state == "listening"
 	type_instead.visible = not checking
-	status.text = {"permission":"Payagan ang mikropono upang magsimula.", "preparing":"Inihahanda ang mikropono…", "listening":"Nakikinig…", "processing":"Sinusuri ang sagot…", "result":"Sinusuri ang sagot…"}.get(session.state, "")
+	status.text = {"permission":"Payagan ang mikropono upang magsimula.", "preparing":"Inihahanda ang mikropono…", "listening":"Nakikinig…", "processing":"Sinusuri ang sagot…", "checking":"Sinusuri ang sagot…"}.get(session.state, "")
 	if session.state == "idle" and retry_used:
-		status.text = "Subukan muli o i-type ang sagot."
+		status.text = "Hindi tugma ang nakilalang sagot. Subukan muli o i-type ang sagot."
 	elif session.state == "error":
-		status.text = "Hindi malinaw ang narinig. Subukan muli o i-type ang sagot." if session.error_code in ["silence", "timeout"] else preload("res://scripts/ReadAloudPanel.gd").error_message(session.error_code)
+		match session.error_code:
+			"silence", "timeout":
+				status.text = "Hindi malinaw ang narinig. Subukan muli o i-type ang sagot."
+			"answer_check":
+				status.text = "Hindi nasuri ang sagot. Subukan muli o i-type ang sagot."
+			_:
+				status.text = preload("res://scripts/ReadAloudPanel.gd").error_message(session.error_code)
 	status.visible = not status.text.is_empty()
-	if new_result:
-		workspace.activity_ui.submit_voice(session.transcript)
+	if not answer.is_empty():
+		workspace.activity_ui.submit_voice(answer)
