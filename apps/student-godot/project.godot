@@ -19,6 +19,11 @@ boot_splash/stretch_mode=0
 boot_splash/image="res://assets/boot-logo.png"
 config/icon="res://assets/app-icon.png"
 
+[audio]
+
+driver/enable_input.windows=true
+driver/enable_input.android=true
+
 [autoload]
 
 KeyboardLayout="*res://scripts/KeyboardLayout.gd"
@@ -29,11 +34,6 @@ Backend="*res://scripts/Backend.gd"
 Notifications="*res://scripts/Notifications.gd"
 LocalSpeech="*res://scripts/LocalSpeech.gd"
 Narration="*res://scripts/Narration.gd"
-
-[audio]
-
-driver/enable_input.windows=true
-driver/enable_input.android=true
 
 [display]
 

@@ -9,6 +9,17 @@ Connected pilot setup and current boundaries: [docs/CONNECTED_PILOT.md](docs/CON
 Open **[apps/student-godot/project.godot](apps/student-godot/project.godot)** in Godot 4.7.2.
 For the teacher portal, install dependencies with `pnpm install --frozen-lockfile` and follow the [local fixture setup](docs/ACCOUNTS.md).
 
+## Scene gallery
+
+Open the [account-entry gallery](output/scene-gallery/index.html), [Teacher workspace gallery](output/scene-gallery/teacher-workspace/index.html), or [Student workspace gallery](output/scene-gallery/student-workspace/index.html) directly in a browser after generating them.
+
+- Run `pnpm gallery:account-entry` for the teacher and student sign-in and setup flows.
+- Run `pnpm gallery:teacher-workspace` for Home, Klase, Aralin, Ulat, and Profile. This command uses Python 3, the installed repository dependencies, bundled Godot, and the adjacent `design/native-scene-studio` fixture.
+- Run `pnpm gallery:student-workspace` for Home, Aralin, Laro, Progreso, and Ako. It uses the same local scene studio setup.
+- Run `pnpm gallery:website` to capture the [teacher portal website](output/scene-gallery/website/index.html). It uses Chrome and the local fictional account fixture.
+
+The galleries use fictional data. Native workspace galleries group captures by tab and condition and include phone and tablet views. The five main tabs also have desktop views. The website gallery includes phone, tablet, and desktop browser captures for sign-in, classes, roster upload and validation, import recovery, and password handoff and reset. Scene details identify simulated responses and masked passwords.
+
 ## Folder guide
 
 | Location | Contents |

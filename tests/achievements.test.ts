@@ -119,8 +119,9 @@ test('authorization and direct database grants protect awards and catalog',async
   assert.equal((await f.db.query('select * from public.lw_achievement_catalog')).rows.length,0);
  } finally { await f.db.exec('reset role'); }
  await f.services.store.update('lw_students',{id:student.id},{must_change_password:false});
- for (const [authId,count] of [[teacherId,8],['22222222-2222-4222-8222-222222222222',0]]) {
-  await f.db.query("select set_config('request.jwt.claim.sub',$1,false)",[authId]);
+ for (const [token,count] of [[f.teacherToken,8],[f.otherToken,0]] as const) {
+  const claims = f.sessions.get(token)!;
+  await f.db.query("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)",[claims.id,JSON.stringify(claims)]);
   await f.db.exec('set role authenticated');
   try { assert.equal((await f.db.query('select * from public.lw_student_achievements')).rows.length,count); }
   finally { await f.db.exec('reset role'); }

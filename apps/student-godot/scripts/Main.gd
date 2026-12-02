@@ -1,4 +1,5 @@
 extends Control
+const UiIcon := preload("res://scripts/UiIcon.gd")
 const Progress := preload("res://scripts/WorkspaceProgress.gd")
 const StudentEntryButton := preload("res://scripts/StudentEntryButton.gd")
 ## Native account entry. Ready accounts enter the separate learning workspace.
@@ -7,6 +8,7 @@ const GREEN := Color("39734b")
 const INK := Color("3f3547")
 const MUTED := Color("746b79")
 const PAPER := Color("fffaf0")
+const PASSWORD_MIN_HINT := "Gumamit ng %d karakter o higit pa." % Backend.NEW_PASSWORD_MIN_CHARACTERS
 
 var screen := "landing"
 var fields: Dictionary = {}
@@ -16,7 +18,7 @@ var buttons: Array[Button] = []
 var student_role := true
 var _layout_generation := 0
 var teacher_flow := "signup"
-var registered_signup_email := ""
+var _pending_signup_password := ""
 var draft := {"name": "", "email": "", "identity": "", "code": ""}
 var preview_class: Dictionary = {}
 var resend_at := 0
@@ -63,7 +65,7 @@ func _restore_account() -> void:
 		screen = "restoring"
 		_base("Buksan ang iyong account", "Piliin kung paano magpapatuloy.")
 		_landing_gap(26)
-		_button("Subukan muli", _restore_account)
+		UiIcon.button(_button("Subukan muli", _restore_account), UiIcon.RETRY)
 		_landing_gap(18)
 		_button("Mag-sign out", _sign_out, true)
 		Notifications.show_message(self, "warning", "Hindi makakonekta", "Kailangan ng internet para buksan ang iyong account.", {"cue":"connection", "action_text":"Subukan muli", "action":_restore_account, "cancel_text":"Mag-sign out", "cancel":_sign_out})
@@ -97,7 +99,7 @@ func _box(color: Color, radius := 24, border := Color("e2d6c5")) -> StyleBoxFlat
 	style.content_margin_bottom = 22
 	return style
 
-func _base(title: String, subtitle: String, _compact := false) -> void:
+func _base(title: String, subtitle: String, keyboard_title := "", keep_keyboard_subtitle := false) -> void:
 	GameAudio.set_context("entry", self)
 	_layout_generation += 1
 	busy = false
@@ -177,11 +179,17 @@ func _base(title: String, subtitle: String, _compact := false) -> void:
 		_landing_gap(38)
 	if _teacher_entry():
 		_landing_gap(23)
+	if not keyboard_title.is_empty():
+		var intro := content.get_children()
+		intro.erase(heading)
+		if keep_keyboard_subtitle:
+			intro.erase(description)
+		frame.hide_while_typing(intro)
 	if Backend.fixture_mode and screen != "landing":
 		content.add_child(_label("LOCAL FIXTURE · FICTIONAL ACCOUNTS", 10 if _teacher_entry() else 18, PURPLE))
 		if _student_entry():
 			_landing_gap(14)
-	frame.configure_keyboard_header(title, _entry_back, _teacher_entry())
+	frame.configure_keyboard_header(title if keyboard_title.is_empty() else keyboard_title, _entry_back, _teacher_entry(), not keyboard_title.is_empty())
 	_keyboard_layout()
 	call_deferred("_fit_content")
 
@@ -226,7 +234,7 @@ func _keyboard_layout() -> void:
 	if _teacher_entry():
 		preload("res://scripts/TeacherLayout.gd").apply(frame)
 	else:
-		var area := KeyboardLayout.area_in(get_viewport())
+		var area := KeyboardLayout.area_in(get_viewport(), _student_entry())
 		var viewport := get_viewport_rect()
 		frame.offset_left = area.position.x - viewport.position.x
 		frame.offset_top = area.position.y - viewport.position.y
@@ -355,7 +363,6 @@ func _field(id: String, title: String, secret := false) -> LineEdit:
 		input.add_theme_font_override("font", _font(400))
 		input.custom_minimum_size.y = 94
 		input.add_theme_font_size_override("font_size", 28)
-		input.add_theme_color_override("font_placeholder_color", Color("897b77"))
 		input.add_theme_stylebox_override("normal", _student_input_style())
 		input.add_theme_stylebox_override("focus", _student_input_style(Color("7441b8")))
 		input.add_theme_stylebox_override("read_only", _student_input_style(Color("d8cedf")))
@@ -376,18 +383,7 @@ func _field(id: String, title: String, secret := false) -> LineEdit:
 		toggle.add_theme_color_override("font_color", INK)
 		toggle.add_theme_color_override("font_hover_color", INK)
 		toggle.add_theme_color_override("font_pressed_color", INK)
-		if screen == "student_login":
-			_bind_password_eye(toggle, input, title, preload("res://assets/entry/eye-show-v1.webp"), preload("res://assets/entry/eye-hide-v1.webp"))
-		else:
-			toggle.toggle_mode = true
-			toggle.tooltip_text = "Ipakita o itago ang password"
-			toggle.accessibility_name = "Ipakita ang password: " + title
-			toggle.toggled.connect(func(pressed):
-				input.secret = not pressed
-				toggle.tooltip_text = "Itago ang password" if pressed else "Ipakita ang password"
-				toggle.accessibility_name = toggle.tooltip_text + ": " + title
-				var prefix := "eye-" if student_role else "password-eye-"
-				toggle.icon = load("res://assets/entry/" + prefix + ("hide" if pressed else "show") + "-v1.webp"))
+		_bind_password_eye(toggle, input, title, preload("res://assets/entry/eye-show-v1.webp"), preload("res://assets/entry/eye-hide-v1.webp"))
 		input.add_child(toggle)
 		toggle.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
 		toggle.offset_left = -100
@@ -514,7 +510,7 @@ func _error(response: Dictionary) -> bool:
 				message = "Hindi nakumpirma ang pagpapadala. Suriin ang internet at ang inbox bago subukan muli."
 			"otp_expired":
 				message = "Hindi wasto o paso na ang code. Suriin ang pinakabagong email o magpadala muli."
-	var field: String = {"class_code":"code", "current_password":"current", "otp_expired":"verification"}.get(code, "")
+	var field: String = {"class_code":"code", "current_password":"current", "otp_expired":"verification", "invalid_password":"replacement", "weak_password":"replacement"}.get(code, "")
 	if fields.has(field):
 		_invalid(field, message)
 	else:
@@ -529,7 +525,6 @@ func _set_busy(value: bool, message := "") -> void:
 		progress = Progress.new()
 		progress.name = progress_name
 		progress.accent = PURPLE if student_role else GREEN
-		progress.entry = true
 		add_child(progress)
 		progress.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var status := message if not message.is_empty() else ("Kumokonekta" if login else "Pinoproseso ang iyong kahilingan…")
@@ -547,6 +542,7 @@ func _set_busy(value: bool, message := "") -> void:
 			Presentation.busy_appearance(input, value)
 
 func show_landing() -> void:
+	_pending_signup_password = ""
 	screen = "landing"
 	student_role = true
 	_base("Tara, matuto at maglaro!", "Tuklasin ang Filipino, kasama kami.")
@@ -569,14 +565,15 @@ func _landing_gap(height: float) -> void:
 	content.add_child(gap)
 
 func show_login(is_student: bool) -> void:
+	_pending_signup_password = ""
 	screen = "student_login" if is_student else "teacher_login"
 	student_role = is_student
-	_base("Tuloy ka, kaibigan!" if is_student else "Maligayang pagbabalik!", "Gamitin ang username at password mula sa iyong guro." if is_student else "Ipagpatuloy ang paggabay sa iyong klase.", true)
+	_base("Tuloy ka, kaibigan!" if is_student else "Maligayang pagbabalik!", "Gamitin ang username at password mula sa iyong guro." if is_student else "Ipagpatuloy ang paggabay sa iyong klase.", "Pagpasok ng mag-aaral" if is_student else "Pag-sign in ng guro")
 	var identity := _field("identity", "Username" if is_student else "Email")
 	identity.text = draft.identity if is_student else draft.email
 	identity.max_length = 32 if is_student else 254
 	if is_student:
-		identity.placeholder_text = "Hal. maya.santos"
+		identity.accessibility_description = "Gamitin ang username mula sa iyong guro."
 		identity.focus_exited.connect(func(): identity.text = identity.text.strip_edges())
 		identity.text_submitted.connect(func(_text): _submit_login())
 	if not is_student:
@@ -591,6 +588,7 @@ func show_login(is_student: bool) -> void:
 	else:
 		_teacher_link("Nakalimutan ang password?", func(): _start_teacher("recovery"), HORIZONTAL_ALIGNMENT_RIGHT)
 		_button("Mag-sign in", _submit_login)
+		var secondary_start := content.get_child_count()
 		_landing_gap(24)
 		var divider := HBoxContainer.new()
 		divider.add_theme_constant_override("separation", 10)
@@ -609,6 +607,7 @@ func show_login(is_student: bool) -> void:
 		content.add_child(divider)
 		_landing_gap(14)
 		_button("Gumawa ng account", func(): _start_teacher("signup"), true)
+		get_node("EntryFrame").hide_while_typing(content.get_children().slice(secondary_start))
 		_teacher_footer("Filipino · Baitang 6 · Kasama ang bawat guro")
 	if is_student:
 		identity.grab_focus()
@@ -620,7 +619,7 @@ func _show_help() -> void:
 	if fields.has("code"):
 		draft.code = fields.code.text
 	screen = "help"
-	_base("Kasama mo ang guro", "Piliin kung ano ang kailangan mo ng tulong.", true)
+	_base("Kasama mo ang guro", "Piliin kung ano ang kailangan mo ng tulong.")
 	_help_topic("Walang username o account", "Hingin sa iyong guro ang username at pansamantalang password. Ang guro ang gumagawa ng account mo.", help_from == "student_login")
 	_help_topic("Nakalimutan ang password", "Hilingin sa guro na i-reset ang password. Pagkatapos, gamitin ang bagong pansamantalang password sa pagpasok. Gagawa ka ulit ng sarili mong password.", help_from == "password_change")
 	_help_topic("Walang code o hindi makasali", "Hingin ang code para sa klaseng nakatalaga sa iyo. Kung hindi aktibo ang account o klase, ipasuri ito sa guro.", help_from in ["class_code", "class_confirm"])
@@ -639,7 +638,9 @@ func _help_back() -> void:
 	else:
 		show_login(true)
 
-func _student_hint(text: String) -> void:
+func _student_hint(text: String, input: LineEdit = null) -> void:
+	if input != null:
+		input.accessibility_description = text
 	var hint := _label(text, 22, Color("75624f"))
 	hint.add_theme_font_override("font", _font(400))
 	content.add_child(hint)
@@ -653,7 +654,8 @@ func _help_topic(title: String, text: String, expanded: bool) -> void:
 	stack.add_theme_constant_override("separation", 14)
 	panel.add_child(stack)
 	var toggle := Button.new()
-	toggle.text = ("▾  " if expanded else "▸  ") + title
+	toggle.text = title
+	UiIcon.button(toggle, UiIcon.EXPANDED if expanded else UiIcon.COLLAPSED, 24)
 	toggle.accessibility_name = title
 	toggle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
@@ -675,7 +677,7 @@ func _help_topic(title: String, text: String, expanded: bool) -> void:
 	stack.add_child(detail)
 	toggle.toggled.connect(func(value):
 		detail.visible = value
-		toggle.text = ("▾  " if value else "▸  ") + title)
+		toggle.icon = UiIcon.EXPANDED if value else UiIcon.COLLAPSED)
 	buttons.append(toggle)
 	_landing_gap(18)
 
@@ -719,6 +721,7 @@ func _submit_login() -> void:
 	_set_busy(false)
 	if not student_role and response.get("error", {}).get("code", "") == "email_not_confirmed":
 		teacher_flow = "signup"
+		_pending_signup_password = password
 		show_teacher_verify()
 		_status("Patunayan muna ang email. Maaari kang humiling ng bagong code.")
 		return
@@ -742,10 +745,10 @@ func _student_destination() -> void:
 func show_password_change() -> void:
 	screen = "password_change"
 	student_role = true
-	_base("Sarili mong password", "Palitan ang pansamantalang password mula sa guro.", true)
+	_base("Sarili mong password", "Palitan ang pansamantalang password mula sa guro.", "Sarili mong password")
 	_field("current", "Temporary password", true).text_submitted.connect(func(_text): _submit_password())
 	_field("replacement", "Bagong password", true).text_submitted.connect(func(_text): _submit_password())
-	_student_hint("12–128 karakter; iba sa pansamantalang password.")
+	_student_hint(PASSWORD_MIN_HINT, fields.replacement)
 	var confirmation := _field("confirmation", "Ulitin ang bagong password", true)
 	confirmation.text_submitted.connect(func(_text): _submit_password())
 	_student_action("I-save at magpatuloy", _submit_password, StudentEntryButton.FORWARD)
@@ -753,6 +756,11 @@ func show_password_change() -> void:
 	_student_hint("Ikaw lang ang dapat makaalam ng bagong password.")
 	_student_link("Kailangan ng tulong?", _show_help)
 	fields.current.grab_focus()
+
+func _entry_password_error(password: String) -> String:
+	if password.to_utf8_buffer().size() > Backend.NEW_PASSWORD_MAX_BYTES:
+		return "Hanggang %d byte lang ang password. Paikliin ito kung may emoji o iba pang espesyal na karakter." % Backend.NEW_PASSWORD_MAX_BYTES
+	return PASSWORD_MIN_HINT
 
 func _submit_password() -> void:
 	if busy:
@@ -762,8 +770,8 @@ func _submit_password() -> void:
 	var errors := {}
 	if current.is_empty():
 		errors.current = "Ilagay ang temporary password mula sa guro."
-	if replacement.length() < 12 or replacement.length() > 128:
-		errors.replacement = "Gumamit ng 12–128 karakter para sa bagong password."
+	if not Backend.new_password_valid(replacement):
+		errors.replacement = _entry_password_error(replacement)
 	elif current == replacement:
 		errors.replacement = "Pumili ng password na iba sa temporary password."
 	if fields.confirmation.text.is_empty():
@@ -977,24 +985,26 @@ func _start_teacher(flow: String) -> void:
 	if fields.has("identity"):
 		draft.email = fields.identity.text.strip_edges()
 	teacher_flow = flow
-	if flow == "signup":
-		registered_signup_email = ""
+	resend_at = 0
 	show_teacher_details()
 
 func show_teacher_details() -> void:
+	_pending_signup_password = ""
 	screen = "teacher_details"
 	student_role = false
-	_base("Ibalik ang iyong access" if teacher_flow == "recovery" else "Magsimula bilang guro", "Ilagay ang email na ginamit mo sa iyong account." if teacher_flow == "recovery" else "Ipakilala ang sarili at ilagay ang iyong email.")
+	_base("Ibalik ang iyong access" if teacher_flow == "recovery" else "Magsimula bilang guro", "Ilagay ang email na ginamit mo sa iyong account." if teacher_flow == "recovery" else "Ipakilala ang sarili at ilagay ang iyong email.", "I-reset ang password" if teacher_flow == "recovery" else "Account ng guro")
 	if teacher_flow == "signup":
 		_teacher_step(1)
 		var name_field := _field("name", "Buong pangalan")
 		name_field.text = draft.name
 		name_field.text_submitted.connect(func(_value): _teacher_details_next())
-		_teacher_hint("Ito ang pangalang makikita ng iyong klase.")
+		_teacher_hint("Ito ang pangalang makikita ng iyong klase.", name_field)
 	var email := _field("email", "Email")
 	email.text = draft.email
 	if teacher_flow == "signup":
-		_teacher_hint("Dito mo matatanggap ang verification code.")
+		_teacher_hint("Dito mo matatanggap ang verification code.", email)
+	else:
+		email.accessibility_description = "Ilagay ang email na ginamit mo sa iyong account."
 	email.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_EMAIL_ADDRESS
 	email.text_submitted.connect(func(_value): _teacher_details_next())
 	_button("Magpadala ng reset code" if teacher_flow == "recovery" else "Magpatuloy", _teacher_details_next)
@@ -1016,9 +1026,6 @@ func _teacher_details_next() -> void:
 	if not _teacher_validate(errors):
 		return
 	if teacher_flow == "signup":
-		if draft.email.to_lower() == registered_signup_email:
-			show_teacher_registered_email()
-			return
 		show_teacher_password(false)
 	else:
 		await _teacher_send()
@@ -1026,12 +1033,14 @@ func _teacher_details_next() -> void:
 func show_teacher_password(recovery: bool) -> void:
 	screen = "teacher_new_password" if recovery else "signup_password"
 	student_role = false
-	_base("Bagong password" if recovery else "Protektahan ang account", "Napatunayan ang code. Pumili ng bagong password." if recovery else "Gumawa ng password na madali mong matatandaan.")
+	_base("Bagong password" if recovery else "Protektahan ang account", "Napatunayan ang code. Pumili ng bagong password." if recovery else "Gumawa ng password na madali mong matatandaan.", "Bagong password" if recovery else "Gumawa ng password")
 	if not recovery:
 		_teacher_step(2)
+		var summary_start := content.get_child_count()
 		_teacher_summary()
+		get_node("EntryFrame").hide_while_typing(content.get_children().slice(summary_start))
 	_field("replacement", "Bagong password" if recovery else "Password", true).text_submitted.connect(func(_value): _teacher_password_next())
-	_teacher_hint("Gumamit ng 12–128 character.")
+	_teacher_hint(PASSWORD_MIN_HINT, fields.replacement)
 	_field("confirmation", "Ulitin ang password", true).text_submitted.connect(func(_value): _teacher_password_next())
 	_button("I-save ang password" if recovery else "Gumawa ng account", _teacher_password_next)
 	if not recovery:
@@ -1042,8 +1051,8 @@ func _teacher_password_next() -> void:
 		return
 	var password := str(fields.replacement.text)
 	var errors := {}
-	if password.length() < 12 or password.length() > 128:
-		errors.replacement = "Gumamit ng 12–128 character."
+	if not Backend.new_password_valid(password):
+		errors.replacement = _entry_password_error(password)
 	if fields.confirmation.text.is_empty() or password != fields.confirmation.text:
 		errors.confirmation = "Hindi magkapareho ang dalawang password."
 	if not _teacher_validate(errors):
@@ -1060,9 +1069,9 @@ func _teacher_password_next() -> void:
 	_set_busy(false)
 	fields.replacement.clear()
 	fields.confirmation.clear()
-	if screen == "signup_password" and response.get("error", {}).get("code", "") in ["user_already_exists", "email_exists"]:
-		registered_signup_email = str(draft.email).strip_edges().to_lower()
-		show_teacher_registered_email()
+	if response.get("error", {}).get("code", "") == "reset_unconfirmed":
+		show_login(false)
+		_status("Hindi nakumpirma ang pag-save. Subukan muna ang bagong password bago humiling ng isa pang code.", "warning")
 		return
 	if _error(response):
 		return
@@ -1070,19 +1079,10 @@ func _teacher_password_next() -> void:
 		show_login(false)
 		_status("Napalitan ang password. Maaari ka nang mag-sign in.", "success")
 	else:
+		_pending_signup_password = password
 		resend_at = Time.get_ticks_msec() + 60000
 		show_teacher_verify()
 		Notifications.show_message(self, "information", "Suriin ang iyong email", "Kung may account sa email na ito, makakatanggap ka ng code para i-reset ang password." if teacher_flow == "recovery" else "Tinanggap ang kahilingan. Tingnan ang inbox at Spam folder para sa verification code.")
-
-func show_teacher_registered_email() -> void:
-	teacher_flow = "signup"
-	show_teacher_details()
-	_invalid("email", "May account na sa email na ito.", false)
-	Notifications.show_message(self, "error", "May account na sa email na ito", "Mag-sign in o i-reset ang iyong password para magpatuloy.", {"forward_action":true, "action_text":"Mag-sign in", "action":func(): show_login(false), "cancel_text":"I-reset ang password", "cancel":_teacher_verify_recovery})
-	var login := _teacher_link("Mag-sign in", _entry_back)
-	login.name = "RegisteredEmailSignIn"
-	var recover := _teacher_link("Nakalimutan ang password?", _teacher_verify_recovery)
-	recover.name = "RegisteredEmailRecovery"
 
 func _teacher_send() -> void:
 	if busy:
@@ -1103,7 +1103,7 @@ func _teacher_send() -> void:
 func show_teacher_verify() -> void:
 	screen = "teacher_verify"
 	student_role = false
-	_base("Ibalik ang iyong access" if teacher_flow == "recovery" else "Kumpirmahin ang email", "Kung may account sa email na ito, makakatanggap ka ng code para i-reset ang password." if teacher_flow == "recovery" else "Tingnan ang code sa iyong inbox.")
+	_base("Ibalik ang iyong access" if teacher_flow == "recovery" else "Kumpirmahin ang email", "Kung may account sa email na ito, makakatanggap ka ng code para i-reset ang password." if teacher_flow == "recovery" else "Kung kailangan pang kumpirmahin ang email, hanapin ang code sa inbox o Spam.", "Code sa pag-reset" if teacher_flow == "recovery" else "Kumpirmahin ang email", true)
 	if teacher_flow == "signup":
 		_teacher_step(3)
 	_teacher_summary()
@@ -1120,6 +1120,7 @@ func show_teacher_verify() -> void:
 	email_row.add_child(edit)
 	content.add_child(email_row)
 	var code := _field("verification", "8-digit na code")
+	code.accessibility_description = "Hanapin ang code sa inbox o Spam folder."
 	code.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	code.add_theme_font_size_override("font_size", 23)
 	code.max_length = 64
@@ -1172,33 +1173,45 @@ func _teacher_verify() -> void:
 		return
 	var generation := _layout_generation
 	_set_busy(true, "Sinusuri ang code…")
-	var response := await Backend.teacher_verify(draft.email, code, teacher_flow == "recovery", draft.name)
+	var response := await Backend.teacher_verify(draft.email, code, teacher_flow == "recovery")
 	if generation != _layout_generation:
 		return
 	fields.verification.clear()
-	_set_busy(false)
-	if not _error(response):
-		if teacher_flow == "recovery":
-			show_teacher_password(true)
-			Notifications.show_message(self, "success", "Kumpirmado na ang code", "Maaari ka nang gumawa ng bagong password.")
-		else:
+	if response.has("error"):
+		_set_busy(false)
+		_error(response)
+		return
+	if teacher_flow == "recovery":
+		_set_busy(false)
+		show_teacher_password(true)
+		Notifications.show_message(self, "success", "Kumpirmado na ang code", "Maaari ka nang gumawa ng bagong password.")
+		return
+	var password := _pending_signup_password
+	_pending_signup_password = ""
+	if not password.is_empty():
+		response = await Backend.login_teacher(draft.email, password)
+		if generation != _layout_generation:
+			return
+		if not response.has("error"):
 			await show_teacher_home()
 			Notifications.show_message(self, "success", "Kumpirmado na ang email", "Handa na ang iyong teacher account.")
+			return
+	show_login(false)
+	_status("Kumpirmado na ang email. Mag-sign in gamit ang iyong password.", "success")
 
 func show_class_code() -> void:
 	screen = "class_code"
 	student_role = true
 	preview_class = {}
-	_base("Hanapin ang iyong klase", "Ilagay ang class code na ibinigay ng iyong guro.")
+	_base("Hanapin ang iyong klase", "Ilagay ang class code na ibinigay ng iyong guro.", "Hanapin ang iyong klase")
 	var input := _field("code", "Class code")
-	input.placeholder_text = "BUKAS6"
 	input.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	input.add_theme_font_size_override("font_size", 40)
 	input.text = draft.code
 	input.focus_exited.connect(func():
 		input.text = _normalize_class_code(input.text))
 	input.text_changed.connect(func(_text): preview_class = {})
-	_student_hint("6 na letra o numero. Iba ito sa username.")
+	_student_hint("6 na letra o numero. Iba ito sa username.", input)
 	input.text_submitted.connect(func(_value): _lookup_class())
 	_student_action("Hanapin ang klase", _lookup_class, StudentEntryButton.FORWARD)
 	_landing_gap(28)
@@ -1294,10 +1307,12 @@ func _teacher_label(text: String, pixels := 14, color := Color("443255")) -> Lab
 	return label
 
 func _teacher_footer(text: String) -> void:
+	var start := content.get_child_count()
 	_landing_gap(20)
 	var footer := _teacher_label(text, 12, Color("70664f"))
 	footer.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	content.add_child(footer)
+	get_node("EntryFrame").hide_while_typing(content.get_children().slice(start))
 
 func _teacher_button(text: String, action: Callable, secondary: bool) -> Button:
 	var button := Button.new()
@@ -1429,7 +1444,8 @@ func _teacher_field(id: String, title: String, secret: bool, trailing_gap := 17)
 		_landing_gap(trailing_gap)
 	return input
 
-func _teacher_hint(text: String) -> void:
+func _teacher_hint(text: String, input: LineEdit) -> void:
+	input.accessibility_description = text
 	var hint := _teacher_label(text, 12, Color("70664f"))
 	content.add_child(hint)
 	# Place guidance after its field/error and before the field's trailing gap.
@@ -1453,6 +1469,8 @@ func _teacher_step(step: int) -> void:
 	gap.custom_minimum_size.y = 12
 	content.add_child(gap)
 	content.move_child(gap, 1)
+	var details: Array[Node] = [row, gap]
+	get_node("EntryFrame").hide_while_typing(details)
 
 func _teacher_summary() -> void:
 	var panel := PanelContainer.new()

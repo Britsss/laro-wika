@@ -6,7 +6,7 @@
 
 The Godot app and learning service now support eight versioned activity types: Pili-salita, Tambalang Salita, Salita-sort, Balik-salita, Kuwento-quest, Oras-salita, Buo-pangungusap and Isulat ang Salita. A lesson can have zero to eight activities, one of each type. Existing questions-only lessons and historical attempts remain supported. Adding activities to an old private draft converts its questions into a Pili-salita activity; published lessons are copied into new drafts rather than edited.
 
-Native teachers have mode-specific editors, student-shaped previews, publication review and an approved starter-library entry. Students have introductions, reversible choices/boards before commitment, touch/keyboard controls, feedback, results and progress. Sentence building and card self-ratings are practice. Typed answers normalize NFC, case and repeated/outer whitespace while preserving letters, accents and punctuation. Matching/sorting feedback identifies every submitted relationship and its explanation.
+Native teachers have mode-specific editors, student-shaped previews and publication review. Students have introductions, reversible choices/boards before commitment, touch/keyboard controls, feedback, results and progress. Sentence building and card self-ratings are practice. Typed answers normalize NFC, case and repeated/outer whitespace while preserving letters, accents and punctuation. Matching/sorting feedback identifies every submitted relationship and its explanation.
 
 First assessments are immutable. Replays are separate practice attempts and cannot replace marks or inflate badges. The original six badges retain their meaning: reading milestones and distinct completed Pili-salita lessons. Other modes have completion records but do not acquire assessment/mastery badges by implication.
 
@@ -26,7 +26,7 @@ V2 lesson content adds `schema_version: 2` and `activities[{id,mode,title,instru
 
 ## Curriculum status
 
-The native teacher workspace includes four editable Filipino 6 Quarter 4 presets adapted from LAS 1 and LAS 2. Each opens as a private draft with its own games. The native picker and server review catalog share the content in `apps/student-godot/content/filipino6.json`. The separate eight-mode examples are test fixtures.
+Teachers create blank lesson and game drafts in the native workspace. The Filipino 6 Quarter 4 catalog adapted from LAS 1 and LAS 2 stays in `apps/student-godot/content/filipino6.json` for curriculum review and automated tests. Android exports exclude that catalog. The eight-mode examples are available in the local test fixture.
 
 Run `pnpm content:review` to generate `output/grade6/teacher-review.md` and `lesson-drafts.json`. A qualified reviewer must check alignment, language, difficulty, answers, explanations and provenance. After written signoff and corrections, record the real reviewer/date plus exact guide edition/page/competency and verified quarter in each source entry, and change its status to `approved`. The API hides entries without that complete metadata. Review is not simulated or self-approved. The starter library presently has zero available approved entries.
 

@@ -1,5 +1,29 @@
 # Account milestone assets
 
+## Dialog status icons
+
+Built-in ImageGen generated the thirteen illustrations in `workspace/notification-icons/` individually. The selected outputs were cropped around the visible artwork, proportionally resized, and centered in 128 × 128 transparent PNGs.
+
+Each generation used this shared prompt with the subject from the table.
+
+> Use case: ui-mockup. Generate exactly one game UI icon for Laro’t Wika, an illustrated Filipino Grade 6 classroom game. Subject: [subject]. Cohesive stylized hand-painted 2D classroom sticker, chunky rounded silhouette, compact centered square composition, crisp deep plum or color-matched outline, warm cream accents, subtle enamel depth, restrained shading. This appears beside a dialog heading on warm ivory at 40 pixels, prioritize one instantly recognizable symbol and thick bold forms. Object should occupy about 82 percent of the square. Genuine transparent background around the object; no ground shadow, scenery, decorative specks, words, watermark, border frame, or other icons.
+
+| File | ImageGen subject |
+| --- | --- |
+| `error.png` | rose-red alert button with a large cream exclamation mark |
+| `warning.png` | amber advisory badge with a dark plum exclamation mark, circular silhouette |
+| `success.png` | leaf-green enamel seal with a bold cream checkmark |
+| `information.png` | violet speech bubble with a cream lowercase information pictogram |
+| `session.png` | amber and muted-plum padlock with a small clock overlay at bottom right |
+| `pending.png` | golden hourglass with a purple frame, sand visibly flowing |
+| `timeout.png` | bold amber stopwatch with a dark hand and a single top button |
+| `connection.png` | plum Wi-Fi arcs with one small amber alert marker at lower right |
+| `confirmation.png` | violet circular enamel button with a broad cream forward arrow |
+| `destructive.png` | coral-red caution triangle with a cream exclamation mark and deep burgundy edge |
+| `review.png` | violet circular return arrow wrapping around an amber pencil tip, simple silhouette |
+| `practice.png` | open cream schoolbook with deep purple cover and a restrained gold bookmark |
+| `achievement.png` | gold classroom award rosette with deep purple ribbon tails and a star center |
+
 ## Application icon, 12 November 2026
 
 - `app-icon.png`: byte-for-byte copy of the owner-supplied `C:/Dev/2.0/icon.png` (1254 x 1254, RGBA), used for the Godot project and legacy Android launcher icon. The existing `logo.png` and its in-app uses are preserved.

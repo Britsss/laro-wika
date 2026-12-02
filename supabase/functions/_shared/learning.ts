@@ -54,13 +54,14 @@ export async function learningAction(s: Services, token: string, body: RecordDat
     const lessonIds = new Set(lessons.filter(x => x.content.kind !== 'game').map(x => x.id));
     const achievement_catalog = await s.store.many('lw_achievement_catalog');
     achievement_catalog.sort((a, b) => a.sort_order - b.sort_order);
-    return { lessons, reading, attempts, activity_attempts: await s.store.many('lw_activity_attempts', { student_id: who.profile.id }, 'id'), achievement_catalog,
+    return { lessons, reading, attempts, voice_answers: true, activity_attempts: await s.store.many('lw_activity_attempts', { student_id: who.profile.id }, 'id'), achievement_catalog,
       achievements: await s.store.many('lw_student_achievements', { student_id: who.profile.id }),
       achievement_counts: { reading: reading.filter(x => x.complete && lessonIds.has(x.lesson_id)).length,
         activity: attempts.filter(x => x.complete && lessonIds.has(x.lesson_id)).length } };
   }
   if (!teacher && ['start_activity','submit_activity','advance_activity','pause_activity','resume_activity'].includes(body.action)) {
     requireUuid(body.operation_id); requireUuid(body.lesson_id);
+    if (body.input_method !== undefined && body.action !== 'submit_activity') throw new AppError(400, 'activity_invalid', 'Hindi wastong paraan ng pagsagot.');
     if (!lessons.some(x=>x.id===body.lesson_id) || typeof body.activity_id!=='string') throw denied();
     const previous=await s.store.one('lw_learning_operations',{id:body.operation_id});
     if (previous) {
@@ -79,7 +80,7 @@ export async function learningAction(s: Services, token: string, body: RecordDat
       if(!attempt) throw denied();
       if(body.action==='submit_activity') {
         if(!Number.isInteger(body.index) || body.index!==attempt.answers.length) throw new AppError(409,'operation_conflict','Naitala na o hindi pa handa ang tanong.');
-        feedback=evaluateActivity(key.content as Activity,body.index,body.response);
+        feedback=evaluateActivity(key.content as Activity,body.index,body.response,body.input_method);
       }
     }
     return await s.store.rpc('lw_activity_write',{p_actor:who.user.id,p_version:who.profile.password_version,p_action:body.action,p_body:body,p_feedback:feedback});

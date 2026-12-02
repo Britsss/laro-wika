@@ -5,6 +5,12 @@ var scroll: ScrollContainer
 var illustrated_header: Control
 var compact_header: Control
 var title_label: Label
+var _typing_details: Array[Node] = []
+var _compact_form := false
+var _teacher_paper: StyleBoxFlat
+var _student_form_margin: MarginContainer
+
+const STUDENT_TOP_PADDING := 36
 
 func build(teacher: bool, landing: bool, back_action: Callable, student_help := false, student_exit := false, restoring := false) -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -77,6 +83,7 @@ func _build_teacher(back_action: Callable) -> void:
 	scroll.follow_focus = true
 	KeyboardLayout.register_pane(scroll)
 	var paper := StyleBoxFlat.new()
+	_teacher_paper = paper
 	paper.bg_color = Color("fff9eb")
 	paper.corner_radius_top_left = 27
 	paper.corner_radius_top_right = 27
@@ -108,19 +115,19 @@ func _add_scroll_paper(paper: StyleBoxFlat, student: bool) -> void:
 	add_child(form)
 	scroll.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 	form.add_child(scroll)
-	# Student artwork uses a 720-unit canvas, teacher artwork a 414-unit canvas.
-	var width := 12 if student else 7
-	var radius := 7 if student else 4
-	var rail := StyleBoxFlat.new()
-	rail.bg_color = Color("fff9ec") if student else Color("edf0dd")
-	rail.set_corner_radius_all(radius)
-	var thumb := StyleBoxFlat.new()
-	thumb.bg_color = Color("c6b5d6") if student else Color("9caa79")
-	thumb.set_corner_radius_all(radius)
-	scroll.get_v_scroll_bar().add_theme_stylebox_override("scroll", rail)
-	for state in ["grabber", "grabber_highlight", "grabber_pressed"]:
-		scroll.get_v_scroll_bar().add_theme_stylebox_override(state, thumb)
-	scroll.get_v_scroll_bar().custom_minimum_size.x = width
+	if not student:
+		var width := 7
+		var radius := 4
+		var rail := StyleBoxFlat.new()
+		rail.bg_color = Color("edf0dd")
+		rail.set_corner_radius_all(radius)
+		var thumb := StyleBoxFlat.new()
+		thumb.bg_color = Color("9caa79")
+		thumb.set_corner_radius_all(radius)
+		scroll.get_v_scroll_bar().add_theme_stylebox_override("scroll", rail)
+		for state in ["grabber", "grabber_highlight", "grabber_pressed"]:
+			scroll.get_v_scroll_bar().add_theme_stylebox_override(state, thumb)
+		scroll.get_v_scroll_bar().custom_minimum_size.x = width
 
 func _build_student(back_action: Callable, student_help: bool, student_exit: bool) -> void:
 	add_theme_constant_override("separation", -16)
@@ -168,6 +175,8 @@ func _build_student(back_action: Callable, student_help: bool, student_exit: boo
 	header.resized.connect(layout)
 	layout.call()
 	scroll = ScrollContainer.new()
+	# Entry uses the 720-unit artwork canvas.
+	Presentation.style_student_scrollbar(scroll.get_v_scroll_bar(), 12)
 	scroll.name = "PageScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
@@ -178,7 +187,6 @@ func _build_student(back_action: Callable, student_help: bool, student_exit: boo
 	paper.corner_radius_top_left = 47
 	paper.corner_radius_top_right = 47
 	backdrop.offset_bottom = paper.corner_radius_top_left + get_theme_constant("separation")
-	const TOP_PADDING := 36
 	if student_help:
 		_add_scroll_paper(paper, true)
 	else:
@@ -187,7 +195,9 @@ func _build_student(back_action: Callable, student_help: bool, student_exit: boo
 	var margin := MarginContainer.new()
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_bottom", 42)
-	margin.add_theme_constant_override("margin_top", 0 if student_help else TOP_PADDING)
+	margin.add_theme_constant_override("margin_top", 0 if student_help else STUDENT_TOP_PADDING)
+	if not student_help:
+		_student_form_margin = margin
 	var fit_gutters := func():
 		if not is_inside_tree():
 			return
@@ -206,11 +216,18 @@ func _build_student(back_action: Callable, student_help: bool, student_exit: boo
 	content.add_theme_constant_override("separation", 0)
 	margin.add_child(content)
 
-func configure_keyboard_header(title: String, back: Callable, teacher: bool) -> void:
+func hide_while_typing(details: Array[Node]) -> void:
+	_typing_details.append_array(details)
+	for detail in details:
+		detail.visible = KeyboardLayout.height == 0
+
+func configure_keyboard_header(title: String, back: Callable, teacher: bool, compact_form := false) -> void:
 	if not illustrated_header:
 		return
+	_compact_form = compact_form
 	var back_button := find_child("TeacherBack" if teacher else "StudentBack", true, false) as Button
 	compact_header = KeyboardLayout.compact_header(illustrated_header, compact_header, title, back, back_button.text, teacher)
+	compact_header.match_form_scale = compact_form
 
 func layout_keyboard(teacher: bool) -> void:
 	KeyboardLayout.set_compact(illustrated_header, compact_header)
@@ -220,6 +237,15 @@ func layout_keyboard(teacher: bool) -> void:
 		scroll.follow_focus = not editing
 		if is_instance_valid(title_label):
 			title_label.visible = not editing
+		if _compact_form:
+			if _teacher_paper:
+				var top_margin := 12.0 if editing else float(_teacher_paper.corner_radius_top_right)
+				if _teacher_paper.content_margin_top != top_margin:
+					_teacher_paper.content_margin_top = top_margin
+			elif _student_form_margin:
+				_student_form_margin.add_theme_constant_override("margin_top", 20 if editing else STUDENT_TOP_PADDING)
+			for detail in _typing_details:
+				detail.visible = not editing
 
 func _build_landing(restoring: bool) -> void:
 	# The complete welcome page scrolls on short displays, including the artwork.
@@ -248,7 +274,13 @@ func _build_landing(restoring: bool) -> void:
 	foreground.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hero.add_child(foreground)
 	foreground.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	# Keep the entrance offset independent of the artwork's responsive positions.
+	var artwork := Control.new()
+	artwork.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	foreground.add_child(artwork)
+	artwork.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var logo := TextureRect.new()
+	logo.name = "WelcomeLogo"
 	var atlas := AtlasTexture.new()
 	atlas.atlas = preload("res://assets/logo.png")
 	atlas.region = Rect2(14,267,1231,632)
@@ -256,13 +288,14 @@ func _build_landing(restoring: bool) -> void:
 	logo.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	logo.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	logo.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	foreground.add_child(logo)
-	Motion.deferred_reveal.call_deferred(logo.get_instance_id(), Motion.ENTRANCE, 8.0)
+	logo.z_index = 1
+	artwork.add_child(logo)
 	Motion.effect(logo, "logo")
-	var cast := _art(foreground, "welcome-group-v1.webp", Rect2())
+	var cast := _art(artwork, "welcome-group-v1.webp", Rect2())
 	cast.name = "WelcomeCast"
-	Motion.deferred_reveal.call_deferred(cast.get_instance_id(), Motion.ENTRANCE, 8.0)
-	Motion.effect(foreground, "leaves")
+	Motion.deferred_reveal.call_deferred(artwork.get_instance_id(), Motion.ENTRANCE, 8.0)
+	if not restoring:
+		Motion.effect(foreground, "leaves")
 	var paper := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = Color("fff8e7")

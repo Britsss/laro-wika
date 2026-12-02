@@ -12,7 +12,6 @@ var _scroll: ScrollContainer
 var _shade: CanvasLayer
 var _closing := false
 var _fit_revision := 0
-var proportional_modals := OS.has_feature("android")
 
 func _ready() -> void:
 	KeyboardLayout.changed.connect(_resize)
@@ -96,8 +95,11 @@ func _present() -> void:
 	KeyboardLayout.hide_keyboard()
 	var owner = active.owner.get_ref()
 	var teacher: bool = owner.teacher if "teacher" in owner else not owner.student_role if "student_role" in owner else false
+	var entry: bool = "screen" in owner and "student_role" in owner
+	if entry and owner.screen in ["landing", "restoring"]:
+		teacher = false
 	current = Surface.new()
-	current.configure(active, teacher)
+	current.configure(active, teacher, entry)
 	_scroll = current.scroll
 	_shade.add_child(current)
 	current.confirmed.connect(func(): _close(true))
@@ -105,27 +107,19 @@ func _present() -> void:
 	_shade.show()
 	current.show()
 	_resize()
-	_default_action().grab_focus()
+	Motion.transfer_focus(_default_action())
 	if active.kind == "achievement" and not Motion.reduced():
-		Motion.reveal(current.artwork if current.artwork.visible else current.indicator, 0.16)
+		Motion.reveal(current.artwork, 0.16)
 	presented.emit(active)
-
-func _modal_unit_scale(canvas_scale: float) -> float:
-	# The overlay lives in its own CanvasLayer, so apply the same Android
-	# magnification as the workspace to all dialogs, including account entry.
-	if proportional_modals:
-		return 1.0 / preload("res://scripts/TeacherLayout.gd").workspace_magnification(canvas_scale)
-	return canvas_scale
 
 func _resize() -> void:
 	if not is_instance_valid(current) or active.is_empty():
 		return
-	var canvas_scale := maxf(get_viewport().get_stretch_transform().get_scale().y, 0.01)
 	var available := KeyboardLayout.area_in(get_viewport())
-	var unit := 1.0 / _modal_unit_scale(canvas_scale)
+	var unit := Presentation.display_unit(current)
 	var margin := (Vector2(32, 32) * unit).min(available.size / 4)
 	var max_size := (available.size - margin).min(Vector2(520, 480) * unit)
-	var touch_height := ceilf(48.0 * maxf(unit, 1.0 / canvas_scale))
+	var touch_height := ceilf(48 * unit)
 	current.apply_sizes(unit, touch_height, max_size.x)
 	current.size = max_size
 	current.position = available.position + (available.size - current.size) / 2
@@ -144,9 +138,10 @@ func _fit_after_layout(id: int, revision: int, available: Rect2, max_size: Vecto
 		var actions_parent: Control = current.scroll_content if max_size.y < padding + actions_height + 72 * unit else current.layout
 		if current.actions.get_parent() != actions_parent:
 			var focused := get_viewport().gui_get_focus_owner()
+			var focus_visible := is_instance_valid(focused) and focused.has_focus(true)
 			current.actions.reparent(actions_parent, false)
 			if focused == current.get_ok_button() or focused == current.get_cancel_button():
-				focused.grab_focus()
+				focused.grab_focus(not focus_visible)
 		var content_height: float = current.content.get_combined_minimum_size().y
 		current.size.y = minf(max_size.y, ceilf(padding + gap + content_height + actions_height + 2))
 		current.position = available.position + (available.size - current.size) / 2
@@ -159,16 +154,18 @@ func _default_action() -> Button:
 
 func _contain_focus(control: Control) -> void:
 	if not _closing and not active.is_empty() and is_instance_valid(current) and is_instance_valid(control) and not current.is_ancestor_of(control):
-		_default_action().grab_focus.call_deferred()
+		Motion.transfer_focus.call_deferred(_default_action())
 
 func _input(event: InputEvent) -> void:
 	if active.is_empty():
 		return
 	if event.is_action_pressed("ui_cancel"):
+		Motion.note_focus_input(event)
 		if not KeyboardLayout.dismiss():
 			back(true)
 		get_viewport().set_input_as_handled()
 	elif event.is_action_pressed("ui_focus_next") or event.is_action_pressed("ui_focus_prev"):
+		Motion.note_focus_input(event)
 		var focused := get_viewport().gui_get_focus_owner()
 		if current.get_cancel_button().visible and focused == current.get_ok_button():
 			current.get_cancel_button().grab_focus()
@@ -191,7 +188,7 @@ func _close(accepted: bool, invoke := true) -> void:
 		_shade.hide()
 	var focus_target = _focus.get_ref() if _focus else null
 	if is_instance_valid(focus_target) and focus_target.is_inside_tree() and focus_target.is_visible_in_tree():
-		focus_target.grab_focus()
+		Motion.transfer_focus(focus_target)
 	var callback: Callable = closing.get("action" if accepted else "cancel", closing.get("dismiss", Callable()))
 	if invoke and _valid(closing) and callback.is_valid():
 		callback.call()

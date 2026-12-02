@@ -7,10 +7,12 @@ const READER := 0.12
 const GLOSSARY := 0.14
 const PRESS := 0.10
 const SETTINGS_PATH := "user://motion.cfg"
+const TeacherButtonPress := preload("res://scripts/TeacherButtonPress.gd")
 var seen: Dictionary = {}
 var active := true
 var transitions: Array[Tween] = []
 var _menu_keyboard_focus := false
+var _keyboard_focus := false
 
 func track(tween: Tween) -> void:
 	transitions = transitions.filter(func(item: Tween): return item.is_valid())
@@ -50,30 +52,44 @@ func toggle(parent: Control, compact := false, teacher := false) -> CheckButton:
 	control.accessibility_name = control.text
 	control.button_pressed = reduced()
 	Presentation.style_setting_switch(control, teacher)
-	control.custom_minimum_size.y = 48 if compact else 72
-	control.add_theme_font_size_override("font_size", 19 if compact else 24)
 	control.toggled.connect(func(value: bool): set_reduced(value))
 	parent.add_child(control)
-	control.custom_minimum_size.y = maxf(control.custom_minimum_size.y, units(control, 44))
-	control.add_theme_font_size_override("font_size", roundi(units(control, 14 if compact else 16)))
+	var id := control.get_instance_id()
+	var fit := func():
+		var target := instance_from_id(id) as CheckButton
+		if not is_instance_valid(target) or not target.is_inside_tree():
+			return
+		var unit := Presentation.display_unit(target)
+		target.custom_minimum_size.y = maxf(48 * unit, 48 if compact else 72)
+		target.add_theme_font_size_override("font_size", maxi(ceili(16 * unit), 19 if compact else 24))
+	fit.call()
+	KeyboardLayout.changed.connect(fit, CONNECT_DEFERRED)
 	var sync := func(): control.set_pressed_no_signal(reduced())
 	preference_changed.connect(sync)
-	control.tree_exiting.connect(func(): preference_changed.disconnect(sync), CONNECT_ONE_SHOT)
+	control.tree_exiting.connect(func():
+		preference_changed.disconnect(sync)
+		KeyboardLayout.changed.disconnect(fit), CONNECT_ONE_SHOT)
 	return control
 
 func _added(node: Node) -> void:
 	if node is Button or node is ScrollBar or node is PopupMenu:
 		var id := node.get_instance_id()
-		node.theme_changed.connect(func(): _without_hover.call_deferred(id))
+		var update_theme := _queue_without_hover.bind(id)
+		if not node.theme_changed.is_connected(update_theme):
+			node.theme_changed.connect(update_theme)
+			if node is PopupMenu:
+				node.add_to_group("native_hover_menus")
+				node.about_to_popup.connect(update_theme)
+				node.window_input.connect(_input)
 		_without_hover.call_deferred(id)
-		if node is PopupMenu:
-			node.add_to_group("native_hover_menus")
-			node.about_to_popup.connect(func(): _without_hover.call_deferred(id))
-			node.window_input.connect(_input)
 	if node is Button:
 		_bind.call_deferred(node.get_instance_id())
 
+func _queue_without_hover(id: int) -> void:
+	_without_hover.call_deferred(id)
+
 func _input(event: InputEvent) -> void:
+	note_focus_input(event)
 	var keyboard := _menu_keyboard_focus
 	if event is InputEventMouseMotion or event is InputEventMouseButton or event is InputEventScreenTouch:
 		keyboard = false
@@ -84,6 +100,21 @@ func _input(event: InputEvent) -> void:
 	_menu_keyboard_focus = keyboard
 	for menu in get_tree().get_nodes_in_group("native_hover_menus"):
 		_without_hover(menu.get_instance_id())
+
+func note_focus_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton or event is InputEventScreenTouch:
+		_keyboard_focus = false
+	elif (event is InputEventKey or event is InputEventJoypadButton or event is InputEventJoypadMotion) and event.is_pressed():
+		_keyboard_focus = true
+
+func transfer_focus(target: Control) -> void:
+	if is_instance_valid(target) and target.is_inside_tree():
+		target.grab_focus(target is BaseButton and not _keyboard_focus)
+
+func refresh_teacher_press(button: Button) -> void:
+	var feedback := button.get_node_or_null("TeacherButtonPress") as TeacherButtonPress
+	if feedback:
+		feedback.refresh()
 
 func _without_hover(id: int) -> void:
 	var target = instance_from_id(id)
@@ -134,7 +165,17 @@ func _without_hover(id: int) -> void:
 
 func _bind(id: int) -> void:
 	var target := instance_from_id(id) as Button
-	if not is_instance_valid(target) or not target.is_inside_tree() or target.has_meta("motion_bound"):
+	if not is_instance_valid(target) or not target.is_inside_tree():
+		return
+	if target.has_meta("teacher_workspace_press"):
+		# Toggle buttons own their selected styles. Retain native draw states.
+		var has_content := not target.text.is_empty() or target.icon != null
+		if not target.toggle_mode and has_content and not target.has_node("TeacherButtonPress"):
+			var feedback := TeacherButtonPress.new()
+			feedback.name = "TeacherButtonPress"
+			target.add_child(feedback, false, Node.INTERNAL_MODE_BACK)
+		return
+	if target.has_meta("motion_bound") or target.has_meta("student_tab_press"):
 		return
 	# Existing custom controls already supply fixed-target press feedback.
 	if target.get_script() != null or target.get_parent() is LineEdit or target.text.is_empty():

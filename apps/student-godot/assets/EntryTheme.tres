@@ -1,5 +1,16 @@
-[gd_resource type="Theme" load_steps=6 format=3]
+[gd_resource type="Theme" load_steps=17 format=3]
 [ext_resource type="FontFile" path="res://assets/Fredoka.ttf" id="1"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/expanded.png" id="dropdown"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/check.png" id="check"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/unselected.png" id="ring"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/checkbox-off.png" id="box_off"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/checkbox-on.png" id="box_on"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/switch-off.png" id="toggle_off"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/switch-on.png" id="toggle_on"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/slider.png" id="slider"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/collapsed.png" id="chevron"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/close.png" id="clear"]
+[ext_resource type="Texture2D" path="res://assets/ui-icons/search.png" id="search"]
 
 [sub_resource type="FontVariation" id="FredokaBody"]
 base_font = ExtResource("1")
@@ -31,3 +42,31 @@ Typography/fonts/heading = SubResource("FredokaHeading")
 Button/fonts/font = SubResource("FredokaButton")
 Button/colors/font_color = Color(0.25,0.2,0.3,1)
 LineEdit/colors/font_color = Color(0.25,0.2,0.3,1)
+OptionButton/icons/arrow = ExtResource("dropdown")
+PopupMenu/icons/checked = ExtResource("box_on")
+PopupMenu/icons/checked_disabled = ExtResource("box_on")
+PopupMenu/icons/unchecked = ExtResource("box_off")
+PopupMenu/icons/unchecked_disabled = ExtResource("box_off")
+PopupMenu/icons/radio_checked = ExtResource("check")
+PopupMenu/icons/radio_checked_disabled = ExtResource("check")
+PopupMenu/icons/radio_unchecked = ExtResource("ring")
+PopupMenu/icons/radio_unchecked_disabled = ExtResource("ring")
+PopupMenu/icons/submenu = ExtResource("chevron")
+PopupMenu/icons/search = ExtResource("search")
+CheckBox/icons/checked = ExtResource("box_on")
+CheckBox/icons/checked_disabled = ExtResource("box_on")
+CheckBox/icons/unchecked = ExtResource("box_off")
+CheckBox/icons/unchecked_disabled = ExtResource("box_off")
+CheckBox/icons/radio_checked = ExtResource("check")
+CheckBox/icons/radio_checked_disabled = ExtResource("check")
+CheckBox/icons/radio_unchecked = ExtResource("ring")
+CheckBox/icons/radio_unchecked_disabled = ExtResource("ring")
+CheckButton/icons/checked = ExtResource("toggle_on")
+CheckButton/icons/checked_disabled = ExtResource("toggle_on")
+CheckButton/icons/unchecked = ExtResource("toggle_off")
+CheckButton/icons/unchecked_disabled = ExtResource("toggle_off")
+HSlider/icons/grabber = ExtResource("slider")
+HSlider/icons/grabber_highlight = ExtResource("slider")
+HSlider/icons/grabber_disabled = ExtResource("slider")
+HSlider/icons/tick = ExtResource("ring")
+LineEdit/icons/clear = ExtResource("clear")

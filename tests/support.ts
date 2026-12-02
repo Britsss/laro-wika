@@ -1,6 +1,6 @@
 import { PGlite } from '@electric-sql/pglite';
 import { readFile } from 'node:fs/promises';
-import { AppError } from '../supabase/functions/_shared/contracts.ts';
+import { AppError, assertPassword } from '../supabase/functions/_shared/contracts.ts';
 import type { AuthProvider, RecordData, Services, Store } from '../supabase/functions/_shared/service.ts';
 
 export const teacherId = '11111111-1111-4111-8111-111111111111';
@@ -20,6 +20,7 @@ export async function createFixture(entryMigration = true, achievementsMigration
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth;
     create table auth.users(id uuid primary key, email text unique);
+    create table auth.sessions(id uuid primary key, user_id uuid not null references auth.users(id), not_after timestamptz);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid; $$;
     create function auth.jwt() returns jsonb language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claims',true),''),'{}')::jsonb; $$;
     grant usage on schema public,auth to anon,authenticated,service_role;
@@ -33,10 +34,14 @@ export async function createFixture(entryMigration = true, achievementsMigration
     await db.exec(await readFile(new URL('../supabase/migrations/202610300001_eight_activities.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/202610300002_class_lifecycle.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261111031357_native_accounts_standalone_games.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261201140241_student_avatars.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261201134709_voice_answer_retry.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/20261201150721_spoken_answer_retry.sql', import.meta.url), 'utf8'));
   }
   if (temporaryPasswordMigration) await db.exec(await readFile(new URL('../supabase/migrations/20261113035138_shorter_temporary_passwords.sql', import.meta.url), 'utf8'));
   if (entryMigration && achievementsMigration && reportDatesMigration) await applyReportDatesMigration(db);
   if (entryMigration && achievementsMigration && lessonSequenceMigration) await applyLessonSequenceMigration(db);
+  await db.exec(await readFile(new URL('../supabase/migrations/202611280001_teacher_entry_security.sql', import.meta.url), 'utf8'));
   const where = (filters: RecordData) => {
     const entries = Object.entries(filters);
     return { sql: entries.length ? ' where ' + entries.map(([k, v], i) => `${identifier(k)} is not distinct from $${i + 1}`).join(' and ') : '', values: entries.map(x => x[1]) };
@@ -68,16 +73,28 @@ export async function createFixture(entryMigration = true, achievementsMigration
   const users = new Map<string, { id: string; email: string; password: string; app_metadata: RecordData; confirmed?: boolean; name?: string }>();
   const sessions = new Map<string, RecordData>();
   const failures = { creates: 0, afterAuth: 0, passwordReplies: 0 };
-  const refreshTokens = new Map<string, { userId: string; sessionId: string; next?: RecordData; usedAt?: number }>();
-  function session(user: RecordData, sessionId: string = crypto.randomUUID()) {
+  const refreshTokens = new Map<string, { userId: string; sessionId: string; method: string; next?: RecordData; usedAt?: number }>();
+  async function session(user: RecordData, sessionId: string = crypto.randomUUID(), method = 'password') {
+    await db.query('insert into auth.sessions(id,user_id) values($1,$2) on conflict do nothing', [sessionId, user.id]);
     const access_token = crypto.randomUUID();
-    const safe = { id: user.id, session_id: sessionId, email: user.email, email_confirmed_at: user.confirmed === false ? null : new Date().toISOString(), app_metadata: { ...user.app_metadata } };
+    const safe = { id: user.id, session_id: sessionId, amr: [{ method }], user_metadata: { display_name: user.name }, email: user.email, email_confirmed_at: user.confirmed === false ? null : new Date().toISOString(), app_metadata: { ...user.app_metadata } };
     sessions.set(access_token, safe);
     const refresh_token = crypto.randomUUID();
-    refreshTokens.set(refresh_token, { userId: user.id, sessionId });
+    refreshTokens.set(refresh_token, { userId: user.id, sessionId, method });
     return { access_token, refresh_token, token_type: 'bearer', expires_in: 3600, expires_at: Math.floor(Date.now()/1000)+3600, user: safe };
   }
+  async function revokeSessions(token: string, local = false) {
+    const owner = sessions.get(token);
+    if (!owner) return;
+    if (local) await db.query('delete from auth.sessions where id = $1', [owner.session_id]);
+    else await db.query('delete from auth.sessions where user_id = $1', [owner.id]);
+    for (const [key, value] of sessions)
+      if (local ? value.session_id === owner.session_id : value.id === owner.id) sessions.delete(key);
+    for (const [key, value] of refreshTokens)
+      if (local ? value.sessionId === owner.session_id : value.userId === owner.id) refreshTokens.delete(key);
+  }
   const auth: AuthProvider = {
+    passwordCompromised: async () => false,
     user: async token => sessions.get(token) ?? null,
     signIn: async (email, password) => { const user = users.get(email); return user?.password === password && user.confirmed !== false ? session(user) : null; },
     create: async (email, password, metadata) => {
@@ -94,11 +111,7 @@ export async function createFixture(entryMigration = true, achievementsMigration
       user.password = password; user.app_metadata = { ...user.app_metadata, ...metadata };
       if (failures.passwordReplies > 0) { failures.passwordReplies--; throw new Error('Simulated lost password reply'); }
     },
-    signOut: async token => {
-      const owner = sessions.get(token)?.id;
-      for (const [key, value] of sessions) if (value.id === owner) sessions.delete(key);
-      for (const [key, value] of refreshTokens) if (value.userId === owner) refreshTokens.delete(key);
-    },
+    signOut: revokeSessions,
   };
   for (const [id, email, display] of [[teacherId,'teacher@example.test','Teacher Sam'],[otherTeacherId,'other@example.test','Teacher Lee']]) {
     await db.query('insert into auth.users(id,email) values($1,$2)', [id, email]);
@@ -122,11 +135,12 @@ export async function createFixture(entryMigration = true, achievementsMigration
         if (Date.now() - (prior.usedAt ?? 0) <= 10000 || !refreshTokens.get(prior.next.refresh_token)?.next) return prior.next;
         for (const [key, value] of refreshTokens) if (value.sessionId === prior.sessionId) refreshTokens.delete(key);
         for (const [key, value] of sessions) if (value.session_id === prior.sessionId) sessions.delete(key);
+        await db.query('delete from auth.sessions where id = $1', [prior.sessionId]);
         throw new AppError(400, 'refresh_token_already_used', 'Sign in again.');
       }
       const user = [...users.values()].find(x => x.id === prior.userId);
       if (!user) throw new AppError(400, 'refresh_token_not_found', 'Sign in again.');
-      prior.next = session(user, prior.sessionId);
+      prior.next = await session(user, prior.sessionId, prior.method);
       prior.usedAt = Date.now();
       return prior.next;
     }
@@ -138,14 +152,14 @@ export async function createFixture(entryMigration = true, achievementsMigration
       const previous = emailCodes.get(email);
       if (previous && previous.sent + 60000 > Date.now()) throw new AppError(429, 'rate_limited', 'Wait before requesting another code.');
       if (key === 'signup') {
-        if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) throw new AppError(400, 'password', 'Use 12â€“128 characters.');
+        assertPassword(body.password);
         if (!users.has(email)) {
           await auth.create(email, body.password, {});
           users.get(email)!.confirmed = false;
           users.get(email)!.name = body.data?.display_name;
         }
       }
-      if (users.has(email)) emailCodes.set(email, { code: '12345678', type: key === 'recover' ? 'recovery' : 'email', expires: Date.now() + 600000, sent: Date.now() });
+      if (users.has(email)) emailCodes.set(email, { code: '12345678', type: key === 'recover' ? 'recovery' : 'signup', expires: Date.now() + 600000, sent: Date.now() });
       if (key === 'signup') return { id: users.get(email)!.id, identities: [{ provider: 'email' }] };
       return {};
     }
@@ -154,16 +168,16 @@ export async function createFixture(entryMigration = true, achievementsMigration
       if (!code || code.code !== body.token || code.type !== body.type || code.expires < Date.now()) throw new AppError(400, 'otp_expired', 'Wrong or expired code.');
       emailCodes.delete(email);
       const user = users.get(email)!; user.confirmed = true;
-      return session(user);
+      return session(user, undefined, 'otp');
     }
     if (key === 'user') {
       const user = await auth.user(token);
       if (!user) throw new AppError(401, 'session', 'Verify the reset code again.');
-      if (typeof body.password !== 'string' || body.password.length < 12 || body.password.length > 128) throw new AppError(400, 'password', 'Use 12â€“128 characters.');
+      assertPassword(body.password);
       await auth.setPassword(user.id, body.password, {}); return { id: user.id };
     }
     if (key === 'logout') {
-      await auth.signOut(token);
+      await revokeSessions(token, path.includes('scope=local'));
       return {};
     }
     throw new AppError(404, 'route', 'Unknown fictional Auth route.');

@@ -124,6 +124,7 @@ test('teacher reset is idempotent, one-time and invalidates the learner session'
   assert.equal(login.must_change_password, true);
 });
 test('database RLS and grants isolate teachers, student records and service-only operations', async () => {
+  await fixture.db.query("select set_config('request.jwt.claims',$1,false)", [JSON.stringify(fixture.sessions.get(fixture.teacherToken))]);
   await fixture.db.exec(`set role authenticated; select set_config('request.jwt.claim.sub','${teacherId}',false);`);
   const classes = (await fixture.db.query('select * from lw_classes')).rows;
   assert.equal(classes.length, 1);

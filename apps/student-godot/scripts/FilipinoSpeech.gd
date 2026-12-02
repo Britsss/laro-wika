@@ -17,6 +17,9 @@ func available() -> bool:
 func start(request_id: int) -> void:
 	local_speech.start(request_id)
 
+func start_answer(request_id: int) -> void:
+	local_speech.start(request_id, true)
+
 func stop(request_id: int) -> void:
 	local_speech.stop(request_id)
 

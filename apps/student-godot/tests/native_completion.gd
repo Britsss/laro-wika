@@ -177,7 +177,7 @@ func run() -> void:
 	ws.edit_fields.new_password.text = "FictionalNative!2027"
 	ws.edit_fields.confirm_password.text = "FictionalNative!2027"
 	await ws.native_accounts.change_password()
-	check(ws.route == "profile", "native voluntary password change returns to profile")
+	check(ws.route == "workspace_settings", "native voluntary password change returns to settings")
 	check(not ws.edit_fields.has("current_password"), "password controls cleared")
 	var game: Dictionary = ws.data.lessons.filter(func(l): return l.id == game_id)[0]
 	ws.activity_ui.open(game, game.content.activities[0])

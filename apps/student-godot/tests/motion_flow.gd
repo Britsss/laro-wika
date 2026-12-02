@@ -106,10 +106,10 @@ func run() -> void:
 	await process_frame
 	await process_frame
 	check(ws.shell.header.find_child("MotionEffect", true, false) == null, "reader has no ambient ornament")
-	ws.route = "profile"
+	ws.route = "workspace_settings"
 	ws.render()
 	await process_frame
-	check(ws.find_child("ReducedMotion", true, false) != null, "profile exposes motion preference")
+	check(ws.find_child("ReducedMotion", true, false) != null, "settings expose the motion preference")
 	ws.queue_free()
 	await process_frame
 	motion.set_reduced(true)

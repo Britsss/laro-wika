@@ -1,6 +1,8 @@
 extends RefCounted
 ## All activity UI uses the existing workspace controls and authenticated gateway.
-const NAMES := {"multiple_choice":"Pili-salita", "matching":"Tambalang Salita", "drag_match":"Salita-sort", "flashcard":"Balik-salita", "story":"Kuwento-quest", "time_attack":"Oras-salita", "typing":"Buo-pangungusap", "typed_answer":"Isulat ang Salita"}
+const UiIcon := preload("res://scripts/UiIcon.gd")
+const NAMES := {"multiple_choice":"Pili-salita", "matching":"Tambalang Salita", "drag_match":"Salita-sort", "flashcard":"Balik-salita", "story":"Kuwento-quest", "time_attack":"Oras-salita", "typing":"Buo-pangungusap", "typed_answer":"Isulat ang Salita", "spoken_answer":"Sabihin ang Salita"}
+const SPOKEN_INSTRUCTIONS := "Sabihin ang sagot. Maaari mo ring i-type ito."
 const ROUND_TIME_MS := 20000
 const PLAY_HINTS := {
 	"multiple_choice": "Pumili ng sagot, saka pindutin ang “Sagot ko na.”",
@@ -30,6 +32,7 @@ var timer_label: Label
 var timer_bar: ProgressBar
 var timer_until := 0
 var needs_recovery := false
+var typing_answer := false
 var library: Dictionary = {}
 var drop_indicator: ColorRect
 var board_revision := 0
@@ -64,31 +67,46 @@ func open(lesson: Dictionary, a: Dictionary, is_preview := false) -> void:
 	if not is_preview and lesson.get("_unavailable", false):
 		w.open_lesson(lesson)
 		return
+	if not is_preview:
+		w.remember_student_game_entry()
 	w.lesson = lesson
 	activity = a.duplicate(true)
 	preview = is_preview
 	if not is_preview:
 		w.tab = 2
-	record = {}
-	for prior in w.data.get("activity_attempts", []):
-		if prior.lesson_id == lesson.id and prior.activity_id == a.id:
-			if record.is_empty() or prior.kind == "assessment":
-				record = prior
+	record = attempt_for(lesson.id, a.id)
 	w.route = "activity_ready"
 	w.render()
+
+func attempt_for(lesson_id: String, activity_id: String) -> Dictionary:
+	var current: Dictionary = {}
+	for prior in w.data.get("activity_attempts", []):
+		if prior.get("lesson_id") == lesson_id and prior.get("activity_id") == activity_id:
+			if current.is_empty() or prior.get("kind") == "assessment":
+				current = prior
+	return current
 
 func ready() -> void:
 	var authored_title := str(activity.title)
 	var game_name: String = NAMES[activity.mode]
 	var heading := authored_title if authored_title != game_name else str(w.lesson.content.title)
-	var description := str(activity.instructions)
-	if w.teacher:
-		heading = game_name
-		description = authored_title + "\n" + description
-	elif heading != str(w.lesson.content.title):
-		description = str(w.lesson.content.title) + "\n" + description
-	w.card(heading, description)
 	var instructions := str(activity.instructions)
+	if w.student_game_detail():
+		var publication := str(w.lesson.content.title)
+		var context := game_name if heading != game_name else ""
+		if publication != heading and publication != game_name:
+			context = publication if context.is_empty() or publication.begins_with(game_name + " ") else context + " · " + publication
+		w.student_ui.game_heading(heading, context)
+		if not instructions.strip_edges().is_empty():
+			w.student_ui.game_panel("Panuto", instructions)
+	else:
+		var description := instructions
+		if w.teacher:
+			heading = game_name
+			description = authored_title + "\n" + description
+		elif heading != str(w.lesson.content.title):
+			description = str(w.lesson.content.title) + "\n" + description
+		w.card(heading, description)
 	if not preview and Backend.offline_enabled():
 		var offline_status: String = Backend.offline_store.status(w.lesson.id)
 		if not offline_status.is_empty():
@@ -130,6 +148,10 @@ func legacy_practice(lesson: Dictionary) -> void:
 	open(lesson,{"id":"legacy-pili","legacy":true,"mode":"multiple_choice","title":"Pili-salita","instructions":"Magsanay muli. Hindi nito babaguhin ang unang resulta.","items":items})
 
 func start(practice: bool) -> void:
+	if voice_write_pending():
+		w.route = "activity_play"
+		w.render()
+		return
 	if not preview:
 		Narration.stop()
 	if preview:
@@ -143,7 +165,10 @@ func start(practice: bool) -> void:
 		accept(result)
 	reset_response()
 	w.route = "activity_result" if record.get("complete", false) else "activity_play"
-	w.render()
+	if record.state == "feedback" and voice_accepted():
+		await next_item()
+	else:
+		w.render()
 
 func accept(result: Dictionary) -> void:
 	record = result.activity_attempt
@@ -169,6 +194,7 @@ func accept(result: Dictionary) -> void:
 
 func reset_response() -> void:
 	response = null
+	typing_answer = false
 	board = {}
 	tiles = []
 	token_order = []
@@ -195,10 +221,10 @@ func update_timer() -> void:
 		timer_label.text = caption
 	timer_bar.value = remaining
 
-func countdown() -> void:
+func countdown(parent: Control) -> void:
 	var panel := VBoxContainer.new()
-	panel.add_theme_constant_override("separation", 6)
-	w.body.add_child(panel)
+	panel.add_theme_constant_override("separation", 4)
+	parent.add_child(panel)
 	timer_label = w.text_label("", 27)
 	panel.add_child(timer_label)
 	timer_bar = ProgressBar.new()
@@ -208,13 +234,16 @@ func countdown() -> void:
 	timer_bar.custom_minimum_size.y = 6
 	timer_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	timer_bar.accessibility_name = "Natitirang oras"
-	timer_bar.add_theme_stylebox_override("background", w.shell.home_box(Color("e9dfd2"), Color.TRANSPARENT, 4, 0, 0))
-	timer_bar.add_theme_stylebox_override("fill", w.shell.home_box(Color("8d6aaf"), Color.TRANSPARENT, 4, 0, 0))
+	var student_game: bool = w.student_gameplay()
+	timer_bar.add_theme_stylebox_override("background", w.shell.home_box(Color("e6d8f3") if student_game else Color("e9dfd2"), Color.TRANSPARENT, 4, 0, 0))
+	timer_bar.add_theme_stylebox_override("fill", w.shell.home_box(Color("7644c6") if student_game else Color("8d6aaf"), Color.TRANSPARENT, 4, 0, 0))
 	panel.add_child(timer_bar)
 	update_timer()
 
 func suspend() -> void:
 	if w.route == "activity_play" and not preview and record.get("state") == "active":
+		if voice_write_pending():
+			return
 		needs_recovery = true
 		if not w.busy and w.pending.is_empty():
 			control("pause_activity")
@@ -227,27 +256,44 @@ func play() -> void:
 	if record.is_empty():
 		ready()
 		return
+	if voice_write_pending():
+		_round_notice("Sinusuri ang sagot…", "Kumonekta sa internet upang makumpirma ang sagot.")
+		w.button("Suriin muli", w.check_pending if not w.pending.is_empty() else w.refresh)
+		return
 	if needs_recovery:
-		w.card("Suriin ang parehong gawain", "Nagbago ang koneksiyon o bumalik ang app. Hindi magsisimula ng bagong pagtataya.")
+		_round_notice("Suriin ang parehong gawain", "Nagbago ang koneksiyon o bumalik ang app. Hindi magsisimula ng bagong pagtataya.")
 		w.button("Suriin at ituloy", func(): start(record.get("kind") == "practice"))
 		return
 	if record.state == "paused":
-		w.card("Naka-pause", "Nananatili ang iyong naitalang sagot at natitirang oras.")
+		_round_notice("Naka-pause", "Nananatili ang iyong naitalang sagot at natitirang oras.")
 		w.button("Ituloy", func(): control("resume_activity"))
 		return
 	if feedback_index >= 0:
-		present_feedback()
+		var publication := str(w.lesson.get("content", {}).get("title", ""))
+		if w.student_game_detail() and not publication.is_empty():
+			w.student_ui.game_heading(publication)
+		if not voice_accepted():
+			present_feedback()
 		w.button("Tingnan ang resulta" if record.complete else "Susunod na gawain", next_item)
 		return
 	var index: int = record.answers.size()
 	var item: Dictionary = activity.items[index]
-	w.label(NAMES[activity.mode] if w.teacher else str(w.lesson.content.title), 29, w.accent())
-	w.label("Gawain %s sa %s · %s" % [index+1, activity.items.size(), "pagsasanay" if record.kind == "practice" else "pagtataya"], 24)
-	w.activity_progress(index, activity.items.size())
+	var kind := "pagsasanay" if record.kind == "practice" else "pagtataya"
+	var position := "Gawain %s sa %s · %s" % [index+1, activity.items.size(), kind.capitalize() if w.student_game_detail() else kind]
+	var round_header: Control = w.body
+	if w.student_game_detail():
+		round_header = w.student_ui.game_round(str(w.lesson.content.title), position, index, activity.items.size())
+	else:
+		w.label(NAMES[activity.mode] if w.teacher else str(w.lesson.content.title), 29, w.accent())
+		w.label(position, 24)
+		w.activity_progress(index, activity.items.size())
 	if activity.mode == "time_attack" and timer_until > 0:
-		countdown()
+		countdown(round_header)
 	if activity.mode != "flashcard":
-		w.card(item.prompt, PLAY_HINTS.get(activity.mode, ""))
+		if w.student_game_detail():
+			w.student_ui.game_prompt(item.prompt, PLAY_HINTS.get(activity.mode, ""))
+		else:
+			w.card(item.prompt, PLAY_HINTS.get(activity.mode, ""))
 	if item.has("passage") and not str(item.passage).is_empty():
 		passage_panel(str(item.passage))
 	var written_input: LineEdit
@@ -261,7 +307,7 @@ func play() -> void:
 			return
 		"typing":
 			sentence_board(item)
-		"typed_answer":
+		"typed_answer", "spoken_answer":
 			if not str(item.get("hint", "")).is_empty():
 				w.label(item.hint, 25)
 			var input: LineEdit = w.field("written_response", "Isulat ang salita", str(response) if response != null else "", false, null, false)
@@ -282,12 +328,20 @@ func play() -> void:
 	update_submit(submit_button)
 	if written_input:
 		written_input.text_changed.connect(func(_value): update_submit(submit_button))
-		if not preview and not w.teacher and w.read_aloud.adapter.available():
+		if voice_available() and not typing_answer:
 			var voice := preload("res://scripts/AnswerDictation.gd").new()
 			w.body.add_child(voice)
-			voice.build(w, written_input, "answer/%s/%s/%s" % [activity.id, record.id, index])
+			var retry_index: Variant = record.get("voice_retry_index")
+			voice.build(w, written_input, submit_button, "answer/%s/%s/%s" % [activity.id, record.id, index], retry_index != null and int(retry_index) == index)
 	if not preview:
 		w.button("I-pause", func(): control("pause_activity"), true)
+
+func _round_notice(title: String, detail: String) -> void:
+	if w.student_game_detail():
+		w.student_ui.game_heading(str(w.lesson.content.title))
+		w.student_ui.game_panel(title, detail)
+	else:
+		w.card(title, detail)
 
 func update_submit(button: Button) -> void:
 	var valid: bool = response != null
@@ -297,16 +351,21 @@ func update_submit(button: Button) -> void:
 			valid = board.size() == item.left.size()
 		"typing":
 			valid = tiles.size() == token_order.size()
-		"typed_answer":
+		"typed_answer", "spoken_answer":
 			valid = response != null and not str(response).strip_edges().is_empty()
 	button.set_meta("blocked", not valid)
 	button.disabled = not valid or w.busy
 
-func paper_panel(parent: Control) -> VBoxContainer:
+func paper_panel(parent: Control, workspace := false) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
-	panel.add_theme_stylebox_override("panel", w.style(Color("fffdf6"), Color("e5dac6")))
+	if w.student_gameplay():
+		var fill := Color("f1e8fa") if workspace else Color("fffdf7")
+		var edge := Color("d2bce9") if workspace else Color("e5dac6")
+		panel.add_theme_stylebox_override("panel", w.shell.home_box(fill, edge, 16, 0, 12))
+	else:
+		panel.add_theme_stylebox_override("panel", w.style(Color("fffdf6"), Color("e5dac6")))
 	parent.add_child(panel)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8)
@@ -326,7 +385,8 @@ func passage_panel(passage: String) -> void:
 	column.add_child(excerpt)
 
 func update_passage_toggle(toggle: Button, expanded: bool) -> void:
-	toggle.text = ("▾ " if expanded else "▸ ") + "Balikan ang teksto"
+	toggle.text = "Balikan ang teksto"
+	UiIcon.button(toggle, UiIcon.EXPANDED if expanded else UiIcon.COLLAPSED)
 	toggle.accessibility_name = "Balikan ang teksto"
 	toggle.accessibility_description = "Nakabukas" if expanded else "Nakatiklop"
 
@@ -398,7 +458,7 @@ func placement_board(item: Dictionary) -> void:
 		groups.resized.connect(func(): groups.columns = 2 if groups.size.x >= 560 else 1)
 		w.body.add_child(groups)
 		for target in right_order:
-			var category := paper_panel(groups)
+			var category := paper_panel(groups, true)
 			destination_button(category, str(target.text), str(target.id), item)
 			for entry in item.left:
 				if board.get(entry.id) == target.id:
@@ -408,19 +468,27 @@ func placement_board(item: Dictionary) -> void:
 			placement_drop(category, str(target.id), item)
 
 func source_button(parent: Control, caption: String, id: String) -> void:
-	var control := board_button(parent, ("✓ " if active_source == id else "") + caption, "source:" + id, func():
+	var control := board_button(parent, caption, "source:" + id, func():
 		active_source = id
 		redraw_board("destination:" + str(board.get(id, ""))), active_source == id)
+	if active_source == id:
+		UiIcon.button(control, UiIcon.CHECK)
+	if w.student_gameplay():
+		w.student_ui.game_tile(control, active_source == id)
 	control.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	drag_source(control, "statement", id, caption)
 
 func destination_button(parent: Control, caption: String, id: String, item: Dictionary) -> void:
 	var selected: bool = not active_source.is_empty() and board.get(active_source) == id
-	var control := board_button(parent, ("✓ " if selected else "") + caption, "destination:" + id, func():
+	var control := board_button(parent, caption, "destination:" + id, func():
 		place_statement(active_source, id, item), selected, active_source.is_empty())
+	if selected:
+		UiIcon.button(control, UiIcon.CHECK)
 	control.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	control.add_theme_stylebox_override("disabled", w.style(Color("fffdf6"), Color("e5dac6")))
 	control.add_theme_color_override("font_disabled_color", Color("746b79"))
+	if w.student_gameplay():
+		w.student_ui.game_tile(control, selected, true)
 	placement_drop(control, id, item)
 
 func placement_drop(control: Control, id: String, item: Dictionary) -> void:
@@ -544,7 +612,7 @@ func sentence_board(item: Dictionary) -> void:
 	if token_order.is_empty():
 		token_order = item.tokens.duplicate(true)
 		token_order.shuffle()
-	var strip := paper_panel(w.body)
+	var strip := paper_panel(w.body, true)
 	strip.add_child(w.text_label("Ang binubuo mong pangungusap", 27))
 	var placed := tile_row(strip)
 	drop_target(strip, "word", func(_position: Vector2, id: String): move_word(id, tiles.size()))
@@ -581,6 +649,8 @@ func word_tile(row: HFlowContainer, token: Dictionary, placed: bool) -> void:
 	var id := str(token.id)
 	var tile: Button = board_button(row, str(token.text), ("placed:" if placed else "word:") + id, func():
 		move_word(id, -1 if placed else tiles.size()), placed)
+	if w.student_gameplay():
+		w.student_ui.game_tile(tile, placed)
 	drag_source(tile, "word", id, str(token.text))
 	drop_target(tile, "word", func(position: Vector2, source: String):
 		var index := tiles.find(id)
@@ -607,7 +677,7 @@ func move_word(id: String, insertion: int) -> void:
 	redraw_board("submit" if tiles.size() == token_order.size() else "word:" + id)
 
 func flashcard(item: Dictionary) -> void:
-	var card := paper_panel(w.body)
+	var card := paper_panel(w.body, not reveal)
 	card.add_child(w.text_label("Kahulugan" if reveal else "Salitang babalikan", 24, w.accent()))
 	card.add_child(w.text_label(str(item.meaning if reveal else item.prompt), 34))
 	if reveal:
@@ -654,14 +724,14 @@ func restore_board_focus(target: Control, scroll: int) -> void:
 	if not is_instance_valid(target) or not target.is_inside_tree():
 		return
 	w.shell.scroll.scroll_vertical = scroll
-	target.grab_focus()
+	Motion.transfer_focus(target)
 	# The shell can recover from a transient content height on the next frame.
 	await tree.process_frame
 	if is_instance_valid(target) and target.has_focus():
 		w.shell.scroll.ensure_control_visible(target)
 
 func submit() -> void:
-	if w.busy or not w.pending.is_empty():
+	if w.busy or not w.pending.is_empty() or voice_write_pending():
 		return
 	if w.read_aloud.active():
 		w.read_aloud.cancel()
@@ -686,6 +756,46 @@ func submit() -> void:
 		w.dirty = false
 	w.render()
 
+func voice_available() -> bool:
+	return not preview and not w.teacher and w.data.get("voice_answers", false) and w.read_aloud.adapter.available() and (not Backend.offline_enabled() or not Backend.offline_store.offline)
+
+func voice_accepted() -> bool:
+	if feedback_index < 0:
+		return false
+	var answer: Dictionary = record.answers[feedback_index]
+	return answer.get("input_method") == "voice" and answer.get("correct", false)
+
+func voice_write_pending() -> bool:
+	if activity.get("mode") not in ["typed_answer", "spoken_answer"] or record.is_empty():
+		return false
+	return w.pending.get("input_method") == "voice" or (Backend.offline_enabled() and Backend.offline_store.has_pending_voice(record.id))
+
+func submit_voice(transcript: String) -> void:
+	if w.route != "activity_play" or w.busy or not w.pending.is_empty() or record.get("state") != "active" or voice_write_pending():
+		return
+	var answer := transcript.strip_edges().left(300)
+	if answer.is_empty():
+		return
+	var result: Dictionary = await w.write({"action":"submit_activity", "input_method":"voice", "lesson_id":w.lesson.id, "activity_id":activity.id, "attempt_id":record.id, "index":record.answers.size(), "response":answer})
+	if result.get("error", {}).get("code") == "cancelled":
+		return
+	if result.has("error") or result.get("voice_pending", false):
+		w.render()
+		return
+	await accept_voice(result)
+
+func accept_voice(result: Dictionary) -> void:
+	accept(result)
+	if result.get("voice_retry", false):
+		reset_response()
+		w.render()
+		return
+	w.dirty = false
+	if voice_accepted():
+		await next_item()
+	else:
+		w.render()
+
 func next_item() -> void:
 	if record.complete:
 		w.route = "activity_result"
@@ -700,6 +810,8 @@ func next_item() -> void:
 		await control("advance_activity")
 
 func control(action: String) -> void:
+	if voice_write_pending():
+		return
 	if w.read_aloud.active():
 		w.read_aloud.cancel()
 	var result: Dictionary = await w.write({"action":action,"lesson_id":w.lesson.id,"activity_id":activity.id,"attempt_id":record.id})
@@ -712,13 +824,19 @@ func control(action: String) -> void:
 func present_feedback() -> void:
 	var answer: Dictionary = record.answers[feedback_index]
 	if answer.get("pending_sync", false):
-		w.card("Naka-save sa device", preload("res://scripts/OfflineLearning.gd").WAITING)
+		const WAITING := preload("res://scripts/OfflineLearning.gd").WAITING
+		if w.student_game_detail():
+			w.student_ui.game_saved_panel()
+		else:
+			w.card("Naka-save sa device", WAITING)
 		return
 	var item: Dictionary = activity.items[mini(feedback_index, activity.items.size()-1)]
 	var lines: Array[String] = [str(item.prompt)]
-	if answer.get("response") != null:
+	if answer.get("response") != null and answer.get("input_method") != "voice":
 		lines.append("Ipinasa mo: " + readable_response(item, answer.response))
-	lines.append(str(answer.get("explanation", "")))
+	var explanation := str(answer.get("explanation", ""))
+	if not explanation.is_empty():
+		lines.append(explanation)
 	if answer.has("solution") and (answer.solution is float or answer.solution is int):
 		lines.append("Tamang sagot: " + str(item.choices[int(answer.solution)]))
 	if answer.has("accepted"):
@@ -732,7 +850,7 @@ func present_feedback() -> void:
 		for right in item.right:
 			if right.id == verdict.solution:
 				right_text = right.text
-		lines.append(("✓ Tamang pares: " if verdict.correct else "Balikan ang pares: ") + left_text + " → " + right_text + "\n" + str(verdict.get("explanation", "")))
+		lines.append(("Tamang pares: " if verdict.correct else "Balikan ang pares: ") + left_text + " → " + right_text + "\n" + str(verdict.get("explanation", "")))
 	if answer.has("example"):
 		lines.append("Halimbawa: " + str(answer.example))
 	var key := "activity:" + str(record.id) + ":" + str(feedback_index)
@@ -765,13 +883,18 @@ func show_feedback(answer: Dictionary, include_context := true) -> void:
 		for right in item.right:
 			if right.id == verdict.solution:
 				right_text = right.text
-		w.result_card(("✓ Tamang pares · " if verdict.correct else "↻ Balikan ang pares · ") + left_text + " → " + right_text, str(verdict.get("explanation", "")), Presentation.feedback_kind(verdict))
+		w.result_card(("Tamang pares · " if verdict.correct else "Balikan ang pares · ") + left_text + " → " + right_text, str(verdict.get("explanation", "")), Presentation.feedback_kind(verdict), UiIcon.CHECK if verdict.correct else UiIcon.RETRY)
 	if answer.has("example"):
 		w.card("Halimbawa", str(answer.example))
 
 func results() -> void:
 	if record.get("pending_sync", false):
-		w.card("Naka-save sa device", preload("res://scripts/OfflineLearning.gd").WAITING)
+		const WAITING := preload("res://scripts/OfflineLearning.gd").WAITING
+		if w.student_game_detail():
+			w.student_ui.game_heading(str(w.lesson.content.title))
+			w.student_ui.game_saved_panel()
+		else:
+			w.card("Naka-save sa device", WAITING)
 		w.activity_progress(record.get("answers", []).size(), activity.items.size())
 		if activity.mode == "flashcard" and record.answers.any(func(answer): return answer.get("rating") == "review"):
 			w.button("Balikan ang mga kard", func():
@@ -837,11 +960,18 @@ func readable_response(item: Dictionary, value: Variant) -> String:
 	return str(value)
 
 func cards() -> void:
-	w.label("Mga kard na piniling balikan · pagsasanay", 30)
+	if w.student_game_detail():
+		w.student_ui.game_heading("Mga kard na babalikan", "Pagsasanay")
+	else:
+		w.label("Mga kard na piniling balikan · pagsasanay", 30)
 	for i in range(record.answers.size()):
 		if record.answers[i].get("rating") == "review":
 			var item: Dictionary = activity.items[i]
-			w.card(item.prompt, item.meaning + "\n" + str(record.answers[i].get("example", "")))
+			var detail := str(item.meaning) + "\n" + str(record.answers[i].get("example", ""))
+			if w.student_game_detail():
+				w.student_ui.game_panel(item.prompt, detail)
+			else:
+				w.card(item.prompt, detail)
 	w.button("Bumalik sa resulta", func():
 		w.route = "activity_result"
 		w.render(), true)

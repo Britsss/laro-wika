@@ -53,7 +53,12 @@ func request_start(workspace: Control, view: Control) -> void:
 		start()
 		return
 	var key := context
-	workspace.popup("Bago gamitin ang mikropono", "Dito mismo sa device pinoproseso ang iyong boses. Hindi iniimbak ng Laro’t Wika ang audio. Sa laro, ang sagot lamang na kinumpirma mo ang itatala.", func():
+	var message := "Dito mismo sa device pinoproseso ang iyong boses. Hindi iniimbak ng Laro’t Wika ang audio."
+	if dictating_answer:
+		message += " Ipapadala ang nakilalang salita para masuri ang iyong sagot."
+	else:
+		message += " Walang marka ang pagsasanay sa pagbasa."
+	workspace.popup("Bago gamitin ang mikropono", message, func():
 		if is_instance_valid(view) and view.is_inside_tree() and context == key:
 			disclosed = true
 			if not workspace.busy and workspace.pending.is_empty():
@@ -68,7 +73,10 @@ func start() -> void:
 	state = "preparing"
 	deadline = Time.get_ticks_msec() + 30000
 	changed.emit()
-	adapter.start(request_id)
+	if dictating_answer and adapter.has_method("start_answer"):
+		adapter.start_answer(request_id)
+	else:
+		adapter.start(request_id)
 
 func stop() -> void:
 	if state != "listening":

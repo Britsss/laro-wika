@@ -101,7 +101,7 @@ async function checksIn(directory: string, log: string): Promise<number> {
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
   }
-  const session = log.match(/SESSION(?:_HTTP)?_CHECKS=(\d+) FAILURES=0/);
+  const session = log.match(/(?:SESSION(?:_HTTP)?|OFFLINE)_CHECKS=(\d+) FAILURES=0/);
   if (session) return Number(session[1]);
   const state = log.split(/\r?\n/).find(line => line.startsWith('{"checks":'));
   if (state) {

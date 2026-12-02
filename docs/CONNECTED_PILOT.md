@@ -64,7 +64,7 @@ Before uploading, privately download the current document root, including hidden
 
 Run `tools/package-pilot-portal.ps1`. It rejects missing/mismatched native/browser configuration and creates `build/Teacher-Portal-Pilot.zip`. Upload its **contents**, including `.htaccess`, into the site's document root. Replace only the reviewed portal files. Do not upload repository source, `.env` files, fixtures, tests, node_modules or server tools. Check the included HTTPS redirect against InfinityFree's actual proxy/SSL configuration and remove any redirect loop before acceptance.
 
-Verify the root page, JavaScript, styles, images, local font, both templates, login, classes, imports, one-time handoff and password resets. Test desktop and 320/390-pixel phone layouts. Check the exact origin and CORS preflight from the deployed website. If publication fails, restore the saved website files; keep the failed build and non-secret diagnostics for investigation.
+Verify the root page, JavaScript, styles, images, local font, and all three roster templates. The browser bundle contains the CSV and Word templates and generates the fillable PDF on demand. With a controlled teacher, sign in and complete a fictional CSV, fillable PDF, and Word import. Check one-time password retrieval and reset. Test desktop and 320/390-pixel phone layouts. Check the exact origin and Supabase CORS from the deployed website. If publication fails, restore the saved website files and retain the failed build and non-secret diagnostics for investigation.
 
 `tools/package-pilot-portal.ps1 -AllowUnconfigured` creates an explicitly unconfigured review ZIP and does not authorize treating it as a deployed/working portal.
 

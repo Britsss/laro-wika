@@ -132,6 +132,7 @@ func run() -> void:
 	check(not other.can_restore(), "other student cannot read this partition")
 	other.open(vault, "https://another-project.example", backend.user_id)
 	check(not other.can_restore(), "other project cannot read this partition")
+	var confirmed_rewards: Dictionary = store.view()._confirmed_rewards
 	store.offline = true
 	disconnected = true
 	backend.disconnected = true
@@ -172,7 +173,7 @@ func run() -> void:
 	check(skipped.get("error",{}).get("code") == "lesson_locked","offline rejects skipping the preceding lesson")
 	var predecessor: Dictionary = store.view().lessons[1]
 	check(not store.queue_write({"action":"reading","lesson_id":predecessor.id,"operation_id":uuid(),"page":predecessor.content.pages.size()-1,"complete":true}).has("error"),"preceding downloaded lesson opens after local completion")
-	check(store.view()._confirmed_rewards == {"stars":0,"xp":0},"offline completions do not change confirmed reward totals")
+	check(store.view()._confirmed_rewards == confirmed_rewards,"offline completions do not change confirmed reward totals")
 	queue(store, "reading", {"page":page,"complete":true})
 	check(store.view().reading.any(func(r): return r.lesson_id == lesson_id and r.complete), "local reading unlocks linked games")
 	var games = load("res://scripts/LearningWorkspace.gd").new()

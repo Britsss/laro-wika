@@ -1,7 +1,15 @@
 extends PanelContainer
 ## A compact screen title and route action shared by both native roles.
+const UiIcon := preload("res://scripts/UiIcon.gd")
+const StudentEntryButton := preload("res://scripts/StudentEntryButton.gd")
 const Typography := preload("res://scripts/Typography.gd")
 
+var match_form_scale := false
+var gameplay := false:
+	set(value):
+		if gameplay != value:
+			gameplay = value
+			_styled_unit = 0.0
 var _title := Label.new()
 var _back := Button.new()
 var _action: Callable
@@ -41,6 +49,10 @@ func update(title: String, back: Callable, caption: String, teacher: bool) -> vo
 
 func refresh_style() -> void:
 	var unit := 1.0 / maxf(0.01, (get_global_transform_with_canvas().get_scale() * get_viewport().get_stretch_transform().get_scale()).y)
+	if gameplay and Presentation.uses_android_sizing():
+		unit = Presentation.display_unit(self)
+	if match_form_scale:
+		unit = maxf(1.0, unit)
 	if is_equal_approx(unit, _styled_unit):
 		return
 	_styled_unit = unit
@@ -65,6 +77,7 @@ func refresh_style() -> void:
 	_back.add_theme_stylebox_override("focus", focus)
 	_back.add_theme_color_override("font_color", tint)
 	_back.add_theme_font_size_override("font_size", ceili(14 * unit))
-	_back.custom_minimum_size.y = 44 * unit
+	UiIcon.button(_back, UiIcon.BACK if _teacher else StudentEntryButton.BACK, ceili(18 * unit))
+	_back.custom_minimum_size.y = (48 if gameplay else 44) * unit
 	_title.add_theme_font_size_override("font_size", ceili(18 * unit))
 	_title.add_theme_color_override("font_color", tint)

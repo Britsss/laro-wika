@@ -1,11 +1,11 @@
 import { AppError } from './contracts.ts';
 
-export const MODES = ['multiple_choice','matching','drag_match','flashcard','story','time_attack','typing','typed_answer'] as const;
+export const MODES = ['multiple_choice','matching','drag_match','flashcard','story','time_attack','typing','typed_answer','spoken_answer'] as const;
 export type ActivityMode = typeof MODES[number];
 export type Activity = { id: string; mode: ActivityMode; title: string; instructions: string; items: ActivityItem[] };
 export type ActivityItem = { id: string; prompt: string; explanation: string; [key: string]: any };
-export type ActivityAttempt = { id:string; student_id:string; lesson_id:string; activity_id:string; mode:ActivityMode; kind:'assessment'|'practice'; answers:Array<Record<string,unknown>>; complete:boolean; score:number|null; total:number; state:'active'|'paused'|'feedback'|'complete'; deadline:string|null; remaining_ms:number };
-export type ActivityReceipt = { activity_attempt:ActivityAttempt; new_achievements:Array<Record<string,unknown>>; server_time:string };
+export type ActivityAttempt = { id:string; student_id:string; lesson_id:string; activity_id:string; mode:ActivityMode; kind:'assessment'|'practice'; answers:Array<Record<string,unknown>>; complete:boolean; score:number|null; total:number; state:'active'|'paused'|'feedback'|'complete'; deadline:string|null; remaining_ms:number; voice_retry_index?:number|null };
+export type ActivityReceipt = { activity_attempt:ActivityAttempt; new_achievements:Array<Record<string,unknown>>; server_time:string; voice_retry?:true };
 const invalid = () => new AppError(400, 'activity_invalid', 'Suriin ang uri, tanong, sagot at paliwanag ng laro.');
 export function activityText(v: unknown, max = 1500, required = true): string {
   if (typeof v !== 'string' || v.length > max || (required && !v.trim()) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v)) throw invalid();
@@ -19,7 +19,7 @@ function entries(v: unknown, min = 2, max = 12): Array<{id: string; text: string
 }
 export function validateActivities(raw: unknown): Activity[] {
   const modes = new Set<string>(), ids = new Set<string>();
-  return list(raw,0,8).map(a => {
+  return list(raw,0,MODES.length).map(a => {
     if (!a || !MODES.includes(a.mode) || modes.has(a.mode) || ids.has(a.id)) throw invalid();
     modes.add(a.mode); ids.add(a.id);
     const itemIds = new Set<string>();
@@ -52,7 +52,7 @@ export function validateActivities(raw: unknown): Activity[] {
           if (!item.solution.every((x:string)=>item.tokens.some((t:any)=>t.id===x))) throw invalid();
           break;
         }
-        case 'typed_answer':
+        case 'typed_answer': case 'spoken_answer':
           item.accepted=list(i.accepted,1,10).map(x=>activityText(x,300));
           unique(item.accepted.map(normalizeWritten)); item.hint=activityText(i.hint??'',500,false); break;
       }
@@ -66,7 +66,29 @@ export function normalizeWritten(s: string): string { return s.normalize('NFC').
 export function publicActivity(a: Activity) {
   return {...a,items:a.items.map(i=>{ const {solution,accepted,explanation,example,rationales,...publicItem}=i; return publicItem; })};
 }
-export function evaluateActivity(a: Activity, index: number, response: unknown) {
+function normalizeVoice(s: string): string {
+  return normalizeWritten(s).replace(/^\p{P}+|\p{P}+$/gu, '').trim();
+}
+
+function nearVoiceWord(answer: string, expected: string): boolean {
+  if (!/^\p{L}[\p{L}\p{M}]*$/u.test(answer) || !/^\p{L}[\p{L}\p{M}]*$/u.test(expected)) return false;
+  const segmenter = new Intl.Segmenter('fil-PH', { granularity: 'grapheme' });
+  const parts = (word: string) => Array.from(segmenter.segment(word), entry => entry.segment);
+  const a = parts(answer), b = parts(expected);
+  if (Math.min(a.length, b.length) < 5 || Math.abs(a.length - b.length) > 1) return false;
+  if (a.length !== b.length) {
+    const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
+    const gap = shorter.findIndex((part, index) => part !== longer[index]);
+    return gap < 0 || shorter.slice(gap).every((part, index) => part === longer[gap + index + 1]);
+  }
+  const differences = a.map((part, index) => part === b[index] ? -1 : index).filter(index => index >= 0);
+  if (differences.length === 1) return true;
+  const [left, right] = differences;
+  return differences.length === 2 && right === left + 1 && a[left] === b[right] && a[right] === b[left];
+}
+
+export function evaluateActivity(a: Activity, index: number, response: unknown, inputMethod?: unknown) {
+  if (inputMethod !== undefined && (inputMethod !== 'voice' || (a.mode !== 'typed_answer' && a.mode !== 'spoken_answer'))) throw invalid();
   const i=a.items[index]; if (!i) throw invalid();
   const base:any={item_id:i.id,response,explanation:i.explanation};
   switch(a.mode) {
@@ -90,8 +112,16 @@ export function evaluateActivity(a: Activity, index: number, response: unknown) 
       if (!tokens.every(x=>i.tokens.some((t:any)=>t.id===x))) throw invalid();
       return {...base,example:i.example,practice:true};
     }
-    case 'typed_answer':
+    case 'typed_answer': case 'spoken_answer': {
       const answer=activityText(response,300);
+      if (inputMethod === 'voice') {
+        const spoken = normalizeVoice(answer);
+        if (!/[\p{L}\p{N}]/u.test(spoken)) throw invalid();
+        const accepted = (i.accepted as string[]).map(normalizeVoice);
+        const correct = accepted.includes(spoken) || accepted.some(expected => nearVoiceWord(spoken, expected));
+        return {...base, correct, accepted:i.accepted, input_method:'voice'};
+      }
       return {...base,correct:i.accepted.some((x:string)=>normalizeWritten(x)===normalizeWritten(answer)),accepted:i.accepted};
+    }
   }
 }

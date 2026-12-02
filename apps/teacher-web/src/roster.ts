@@ -54,12 +54,35 @@ export async function parseDocx(bytes: ArrayBuffer, parseXml: (xml: string) => D
     }));
   return tableToRows(table);
 }
+async function parsePdf(file: File): Promise<{ rows: RosterRow[]; sourceRows: number[] }> {
+  const bytes = await file.arrayBuffer();
+  const worker = new Worker(new URL('./pdf-roster.worker.ts', import.meta.url), { type: 'module' });
+  const invalid = new AppError(400, 'pdf', 'Download the fillable roster PDF, enter your students, and save the filled form before uploading. You can also use the CSV template.');
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(invalid), 8000);
+      worker.onmessage = ({ data }) => data ? resolve(data) : reject(invalid);
+      worker.onerror = () => reject(invalid);
+      worker.postMessage(bytes, [bytes]);
+    });
+  } finally {
+    clearTimeout(timeout);
+    worker.terminate();
+  }
+}
+
 export async function parseRoster(file: File) {
-  if (file.size > LIMITS.fileBytes) throw new AppError(400, 'size', 'Choose a file smaller than 2 MB.');
+  if (file.size > LIMITS.fileBytes) throw new AppError(400, 'size', 'Choose a file up to 2 MB.');
   const extension = file.name.split('.').at(-1)?.toLowerCase();
-  if (extension !== 'csv' && extension !== 'docx') throw new AppError(400, 'format', 'Choose a CSV or DOCX file.');
+  if (extension === 'pdf') {
+    const { rows, sourceRows } = await parsePdf(file);
+    if (!rows.length) throw new AppError(400, 'pdf_empty', 'This PDF has no saved student entries. Fill in the form and save a copy before uploading.');
+    return { ...validateRoster(rows), sourceRows };
+  }
+  if (extension !== 'csv' && extension !== 'docx') throw new AppError(400, 'format', 'Choose a CSV, Word DOCX, or fillable roster PDF.');
   const rows = extension === 'csv' ? parseCsv(await file.text()) : await parseDocx(await file.arrayBuffer());
-  return validateRoster(rows);
+  return { ...validateRoster(rows), sourceRows: rows.map((_, i) => i + 2) };
 }
 export function credentialsCsv(rows: Array<{ username: string; temporary_password: string }>) {
   // Formula-prefix protection for files opened in spreadsheet applications.

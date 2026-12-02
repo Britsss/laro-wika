@@ -55,7 +55,7 @@ func enroll(profile: Dictionary, classroom: Dictionary) -> bool:
 		next.conflicts.append("Nagbago ang klase. Hindi ipapadala sa bagong klase ang dating gawain.")
 	# Never persist credentials or a teacher/roster profile.
 	next.profile = {}
-	for key in ["id", "username", "first_name", "last_name", "display_name", "class_id", "must_change_password", "enrollment_confirmed"]:
+	for key in ["id", "username", "first_name", "last_name", "display_name", "avatar_id", "class_id", "must_change_password", "enrollment_confirmed"]:
 		if profile.has(key):
 			next.profile[key] = profile[key]
 	next["class"] = {"id":classroom.get("id", ""), "name":classroom.get("name", ""), "active":classroom.get("active", true)}
@@ -69,6 +69,15 @@ func can_restore() -> bool:
 
 func pending_count() -> int:
 	return state.get("queue", []).size()
+
+func has_pending_voice(attempt_id: String) -> bool:
+	var confirmed_id: String = state.bindings.get(attempt_id, attempt_id)
+	for entry in state.queue:
+		var body: Dictionary = entry.body
+		var queued_id: String = str(body.get("attempt_id", ""))
+		if not entry.get("conflict", false) and body.get("input_method") == "voice" and state.bindings.get(queued_id, queued_id) == confirmed_id:
+			return true
+	return false
 
 func lock() -> void:
 	var next := state.duplicate(true)
@@ -84,6 +93,11 @@ func view() -> Dictionary:
 	var data: Dictionary = state.workspace.duplicate(true)
 	# Queued rereading can mark a confirmed row pending. Keep its earned XP.
 	data._confirmed_rewards = Progression.totals(state.workspace)
+	var confirmed_reading := {}
+	for record in state.workspace.get("reading", []):
+		if record.get("complete", false) and not record.get("pending_sync", false):
+			confirmed_reading[record.lesson_id] = true
+	data._confirmed_reading = confirmed_reading
 	var lessons: Array = []
 	for header in data.get("lessons", []):
 		var cached: Dictionary = state.downloads.get(header.id, {})
@@ -172,6 +186,9 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 	elif action in ["answer", "submit_activity"]:
 		if int(body.index) != row.answers.size() or row.complete:
 			return failure("operation_conflict", "Naka-lock na ang sagot na ito.")
+		if body.get("input_method") == "voice":
+			# Play stays on the same item until the server records an answer or a retry.
+			return {"voice_pending":true}
 		if action == "answer":
 			row.answers.append({"choice":body.choice,"pending_sync":true})
 		else:
@@ -191,6 +208,10 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 func queue_write(body: Dictionary) -> Dictionary:
 	if state.get("blocked", false):
 		return failure("session_invalid", "Pumasok muli habang online.")
+	if body.has("attempt_id") and has_pending_voice(str(body.attempt_id)):
+		return failure("voice_pending", "Kumpirmahin muna ang sagot na ipinadala.")
+	if body.get("input_method") == "voice" and offline:
+		return failure("voice_online_required", "Kailangan ng internet para suriin ang binigkas na sagot. Maaari mong i-type ito.")
 	var data := view()
 	var copy := body.duplicate(true)
 	if copy.action in ["start_activity", "start_attempt"]:

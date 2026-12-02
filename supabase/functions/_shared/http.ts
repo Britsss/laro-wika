@@ -3,8 +3,20 @@ import { jsonHeaders } from './response-headers.ts';
 import { createClient } from '@supabase/supabase-js';
 import { accountAction, studentAction, type Services, type Store, type AuthProvider, type RecordData } from './service.ts';
 import { learningAction } from './learning.ts';
+import { passwordCompromised } from './password-screening.ts';
 
-export function handler(s: Services, endpoint: 'account-api' | 'student-session' | 'learning-api', origins: string[]) {
+function avatarErrorMessage(code: string): string {
+  switch (code) {
+    case 'avatar_id': return 'Pumili ng avatar mula sa listahan.';
+    case 'not_allowed': return 'Hindi mapalitan ang avatar gamit ang account na ito. Humingi ng tulong sa guro.';
+    case 'session_expired':
+    case 'session_invalid': return 'Mag-sign in muli para mapalitan ang iyong avatar.';
+    case 'operation_conflict': return 'Hindi tugma ang kahilingan. Subukang i-save muli ang avatar.';
+    default: return 'Hindi ma-save ang avatar. Subukan muli mamaya.';
+  }
+}
+
+export function handler(s: Services, endpoint: 'account-api' | 'student-session' | 'learning-api', origins: string[], trustCloudflareClientIp = false) {
   return async (request: Request) => {
     const origin = request.headers.get('origin');
     const headers: Record<string, string> = { ...jsonHeaders, 'Pragma': 'no-cache',
@@ -12,6 +24,7 @@ export function handler(s: Services, endpoint: 'account-api' | 'student-session'
     if (origin && origins.includes(origin)) headers['Access-Control-Allow-Origin'] = origin;
     if (origin && !origins.includes(origin)) return new Response(JSON.stringify({ error: { code: 'origin', message: 'This portal origin is not allowed.' } }), { status: 403, headers });
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+    let avatarRequest = false;
     try {
       if (request.method !== 'POST') throw new AppError(405, 'method', 'Use POST for account requests.');
       if (Number(request.headers.get('content-length') ?? 0) > 65536) throw new AppError(413, 'body_size', 'The roster is too large.');
@@ -27,13 +40,15 @@ export function handler(s: Services, endpoint: 'account-api' | 'student-session'
       let body: RecordData;
       try { body = JSON.parse(new TextDecoder().decode(data)); } catch { throw new AppError(400, 'json', 'Invalid request body.'); }
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new AppError(400, 'json', 'Invalid request body.');
+      avatarRequest = endpoint === 'account-api' && body.action === 'update_student_avatar';
       const token = request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ?? '';
-      const ip = request.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? 'unknown';
+      const ip = trustCloudflareClientIp ? request.headers.get('cf-connecting-ip')?.trim() : undefined;
       const result = endpoint === 'learning-api' ? await learningAction(s, token, body) : endpoint === 'account-api' ? await accountAction(s, token, body) : await studentAction(s, token, body, ip);
       return new Response(JSON.stringify(result), { headers });
     } catch (error) {
       const safe = error instanceof AppError ? error : new AppError(503, 'service_unavailable', 'The request could not be confirmed. Check its status before trying again.');
-      return new Response(JSON.stringify({ error: { code: safe.code, message: safe.message } }), { status: safe.status, headers });
+      const message = avatarRequest ? avatarErrorMessage(safe.code) : safe.message;
+      return new Response(JSON.stringify({ error: { code: safe.code, message } }), { status: safe.status, headers });
     }
   };
 }
@@ -86,6 +101,7 @@ export function supabaseServices(url: string, publishable: string, secretKey: st
     rpc: async (name, args) => { const { data, error } = await admin.rpc(name, args); if (error) providerError(error); return data; },
   };
   const auth: AuthProvider = {
+    passwordCompromised,
     user: async token => {
       if (!token) return null;
       const { data, error } = await publicClient().auth.getUser(token);
@@ -97,10 +113,10 @@ export function supabaseServices(url: string, publishable: string, secretKey: st
         const encoded = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
         const claims = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encoded), c => c.charCodeAt(0))));
         if (claims.sub !== data.user.id || !Number.isFinite(claims.exp) || claims.exp <= Date.now() / 1000) return null;
-        return { ...data.user, session_id: claims.session_id, app_metadata: claims.app_metadata ?? {} };
+        return { ...data.user, session_id: claims.session_id, amr: claims.amr, app_metadata: claims.app_metadata ?? {} };
       } catch { return null; }
     },
-    signIn: async (email, password) => { const { data, error } = await publicClient().auth.signInWithPassword({ email, password }); if (error) { if (error.status === 400 || error.status === 401) return null; providerError(error); } return data.session; },
+    signIn: async (email, password) => { const { data, error } = await publicClient().auth.signInWithPassword({ email, password }); if (error) { if (error.status === 400 || error.status === 401) return null; if (error.status === 429) throw new AppError(429, 'rate_limited', 'Maghintay bago subukan muli.'); providerError(error); } return data.session; },
     create: async (email, password, metadata) => { const { data, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true, app_metadata: metadata }); if (error) providerError(error); return data.user!.id; },
     setPassword: async (id, password, metadata) => { const { error } = await admin.auth.admin.updateUserById(id, { password, app_metadata: metadata }); if (error) providerError(error); },
     signOut: async token => { const { error } = await admin.auth.admin.signOut(token, 'global'); if (error) providerError(error); },

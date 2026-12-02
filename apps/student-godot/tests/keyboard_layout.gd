@@ -86,6 +86,74 @@ func entry_checks() -> void:
 	DisplayServer.window_set_size(Vector2i(320, 640))
 	await settle()
 
+func welcome_artwork() -> Array[Control]:
+	var frame := app.get_node("EntryFrame")
+	return [
+		frame.find_child("WelcomeLogo", true, false) as Control,
+		frame.find_child("WelcomeCast", true, false) as Control,
+	]
+
+func check_welcome_centered(artwork: Array[Control], context: String) -> void:
+	var frame := app.get_node("EntryFrame") as Control
+	var center := pixels(frame).get_center().x
+	for image in artwork:
+		check(absf(pixels(image).get_center().x - center) < 2, str(image.name) + " stays centered " + context)
+
+func welcome_return_checks() -> void:
+	var motion := root.get_node("Motion")
+	for student in [true, false]:
+		for reduced in [false, true]:
+			motion.set_reduced(reduced, false)
+			for resized in [false, true]:
+				var dimensions := Vector2i(390, 844) if resized else Vector2i(320, 640)
+				var context := "(student=%s, reduced motion=%s, window resizes=%s)" % [student, reduced, resized]
+				DisplayServer.window_set_size(dimensions)
+				app.show_landing()
+				await create_timer(0.35).timeout
+				await settle()
+				var original: Array[Rect2] = []
+				for image in welcome_artwork():
+					original.append(pixels(image))
+
+				app.show_login(student)
+				await settle()
+				app.fields.password.grab_focus()
+				if resized:
+					DisplayServer.window_set_size(Vector2i(dimensions.x, dimensions.y - 300))
+				keyboard._set_test_height(300)
+				await settle()
+				var sign_in := app.get_node("EntryFrame")
+				var back := sign_in.compact_header.find_children("*", "Button", true, false)[0] as Button
+				check(app.fields.password.has_focus() and back.is_visible_in_tree(), "back button is available while typing " + context)
+				back.pressed.emit()
+				await RenderingServer.frame_post_draw
+				check(app.screen == "landing" and keyboard.height > 0, "back returns before the keyboard closes " + context)
+				var artwork := welcome_artwork()
+				var frame := app.get_node("EntryFrame") as Control
+				check(pixels(frame).is_equal_approx(keyboard.area_pixels(false)), "welcome uses the full window " + context)
+				check_welcome_centered(artwork, "before keyboard closes " + context)
+
+				DisplayServer.window_set_size(dimensions)
+				keyboard._set_test_height(0)
+				for sample in range(5):
+					await process_frame
+					await RenderingServer.frame_post_draw
+					check_welcome_centered(artwork, "during keyboard close " + context)
+				await create_timer(0.35).timeout
+				await settle()
+				for index in range(artwork.size()):
+					check(pixels(artwork[index]).is_equal_approx(original[index]), str(artwork[index].name) + " returns to its initial bounds " + context)
+		app.show_login(student)
+		await settle()
+		app.fields.password.grab_focus()
+		keyboard._set_test_height(300)
+		var sign_in_screen: String = app.screen
+		app._notification(Control.NOTIFICATION_WM_GO_BACK_REQUEST)
+		check(app.screen == sign_in_screen and keyboard.height == 0, "first system Back dismisses keyboard on " + sign_in_screen)
+		app._notification(Control.NOTIFICATION_WM_GO_BACK_REQUEST)
+		check(app.screen == "landing", "second system Back returns to the role picker from " + sign_in_screen)
+	motion.set_reduced(true, false)
+
 func nested_pane_check() -> void:
 	var surface := Control.new()
 	root.add_child(surface)
@@ -144,6 +212,8 @@ func workspace_checks() -> void:
 	workspace.render()
 	await settle()
 	var passage: TextEdit = workspace.edit_fields.page_0
+	passage.custom_minimum_size.y = 480
+	await settle()
 	passage.set_caret_line(22)
 	passage.set_caret_column(3)
 	passage.grab_focus()
@@ -198,7 +268,7 @@ func workspace_checks() -> void:
 	keyboard._set_test_height(0)
 	await settle()
 	check(answer == workspace.edit_fields.written_response and workspace.activity_ui.response == "wika", "game input survives dismissal")
-	check(workspace.shell.tabs.is_visible_in_tree(), "student tabs return on dismissal")
+	check(not workspace.shell.tabs.is_visible_in_tree() and workspace.shell.compact_header.is_visible_in_tree(), "typed game stays full screen on keyboard dismissal")
 	workspace.free()
 
 func modal_checks() -> void:
@@ -253,6 +323,8 @@ func run() -> void:
 	await workspace_checks()
 	app.show()
 	await modal_checks()
+	keyboard._set_test_height(0)
+	await welcome_return_checks()
 	keyboard._set_test_height(-1)
 	var result := JSON.stringify({"checks": checks, "failures": failures})
 	FileAccess.open(output.path_join("report.json"), FileAccess.WRITE).store_string(result)

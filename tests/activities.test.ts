@@ -10,6 +10,8 @@ import { STARTER_LESSONS,approvedStarters } from '../supabase/functions/_shared/
 let f:Awaited<ReturnType<typeof createFixture>>,token='',studentId='';
 const lessonId=crypto.randomUUID();
 const activities=MODE_FIXTURES.map(x=>structuredClone(x.content.activities![0]));
+const writtenActivity = activities.find(activity => activity.mode === 'typed_answer')!;
+activities.push({ ...structuredClone(writtenActivity), id: 'spoken-answer', mode: 'spoken_answer', title: 'Sabihin ang Salita' });
 const content={...MODE_FIXTURES[0].content,activities};
 const call=(t:string,body:any)=>learningAction(f.services,t,{class_id:classId,...body});
 const op=(action:string,extra:any={})=>({action,lesson_id:lessonId,operation_id:crypto.randomUUID(),...extra});
@@ -26,7 +28,7 @@ before(async()=>{
 });
 after(async()=>{await f?.db.close();});
 test('typed content validates all modes, one per type, IDs, board integrity and size',()=>{
- assert.equal(validateLesson(content,true).activities!.length,8);
+ assert.equal(validateLesson(content,true).activities!.length,9);
  assert.deepEqual(activities.map(a=>a.mode),[...MODES]);
  assert.throws(()=>validateActivities([...activities,activities[0]]));
  assert.throws(()=>validateActivities([{...activities[1],items:[{...activities[1].items[0],solution:{l1:'foreign',l2:'r2'}}]}]));
@@ -39,7 +41,7 @@ test('publication atomically strips all mode keys; draft and SQL key grants stay
  const publish=op('publish',{version:1});await call(f.teacherToken,publish);await call(f.teacherToken,publish);
  const ws=await call(token,{action:'workspace'});
  for(const a of ws.lessons[0].content.activities) for(const item of a.items) for(const key of ['solution','accepted','explanation','example']) assert.equal(item[key],undefined);
- assert.equal((await f.services.store.many('lw_activity_keys')).length,8);
+ assert.equal((await f.services.store.many('lw_activity_keys')).length,9);
  await f.db.exec('set role authenticated');
  for(const sql of ['select * from public.lw_activity_keys','update public.lw_activity_attempts set score=99',`select public.lw_activity_write('${studentId}',1,'start_activity','{}','{}')`]) await assert.rejects(()=>f.db.exec(sql));
  await f.db.exec('reset role');
@@ -49,7 +51,7 @@ test('publication atomically strips all mode keys; draft and SQL key grants stay
 test('each mode commits server feedback, protects the first result, and reconciles lost replies',async()=>{
  for(const a of activities){
   const initial=await student('start_activity',a);const attempt=initial.activity_attempt;
-  const item=a.items[0]; const response=a.mode==='flashcard'?'review':a.mode==='typed_answer'?' HINUHA ':a.mode==='typing'?item.solution:item.solution;
+  const item=a.items[0]; const response=a.mode==='flashcard'?'review':(a.mode==='typed_answer'||a.mode==='spoken_answer')?' HINUHA ':item.solution;
   const payload=op('submit_activity',{activity_id:a.id,attempt_id:attempt.id,index:0,response});
   const result=await call(token,payload);
   assert.deepEqual(await call(token,payload),result);
@@ -62,8 +64,8 @@ test('each mode commits server feedback, protects the first result, and reconcil
   assert.equal((await call(f.otherToken,{action:'operation_status',operation_id:payload.operation_id})).confirmed,false);
  }
  const report=await call(f.teacherToken,{action:'report',lesson_id:lessonId});
- assert.equal(report.students[0].activity_attempts.length,8);
- assert.equal((await call(f.teacherToken,{action:'report',lesson_id:lessonId,mode:'typing',completion:'complete'})).students.length,1);
+ assert.equal(report.students[0].activity_attempts.length,9);
+ assert.equal((await call(f.teacherToken,{action:'report',lesson_id:lessonId,mode:'spoken_answer',completion:'complete'})).students.length,1);
  assert.equal((await f.services.store.many('lw_attempts',{student_id:studentId})).length,1,'only Pili-salita bridges the original badge contract');
 });
 test('practice replay cannot replace assessment or create duplicate badges; foreign attempts fail',async()=>{
@@ -157,10 +159,19 @@ test('deactivate/reactivate revokes sessions, retains onboarding and rejects amb
  await f.services.store.update('lw_students',{id:studentId},{status:'active'});
 });
 test('unreviewed curriculum drafts cannot be copied into classroom lessons',async()=>{
- assert.equal(STARTER_LESSONS.length,4);assert.equal(approvedStarters().length,0);
- assert.equal((await call(f.teacherToken,{action:'starter_library'})).pending_review,4);
- await assert.rejects(()=>call(f.teacherToken,op('copy_starter',{starter_id:'fil6-1'})));
- for(const entry of STARTER_LESSONS) {assert.equal(entry.grade,6);assert.equal(entry.status,'awaiting_teacher_review');validateLesson(entry.content,true);}
+ assert.ok(STARTER_LESSONS.length > 0);
+ assert.deepEqual(await call(f.teacherToken, { action: 'starter_library' }), {
+   lessons: [], pending_review: STARTER_LESSONS.length,
+ });
+ for (const entry of STARTER_LESSONS) {
+   assert.equal(entry.grade, 6);
+   assert.equal(entry.status, 'awaiting_teacher_review');
+   validateLesson(entry.content, true);
+   await assert.rejects(
+     () => call(f.teacherToken, op('copy_starter', { starter_id: entry.id, lesson_id: crypto.randomUUID() })),
+     { code: 'starter_unavailable' },
+   );
+ }
 });
 test('reviewed starter copies become private independent drafts, not automatic publications',async()=>{
  const entry=STARTER_LESSONS[0];const prior={status:entry.status,reviewer:entry.reviewer,reviewed_at:entry.reviewed_at,curriculum_alignment:entry.curriculum_alignment};

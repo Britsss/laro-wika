@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Laro’t Wika · Scene Gallery</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="../../../output/scene-gallery/coverage.js"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      const link = document.getElementById('open-gallery');
+      if (window.galleryCoverage?.scenes?.length) {
+        window.location.replace(link.href + window.location.hash);
+      } else {
+        document.getElementById('missing').hidden = false;
+      }
+    });
+  </script>
+</head>
+<body>
+  <header class="masthead">
+    <span class="wordmark">Laro’t Wika</span>
+  </header>
+  <main>
+    <header class="heading">
+      <h1>Account-entry gallery</h1>
+      <p><a id="open-gallery" href="../../../output/scene-gallery/index.html">Open the screenshot gallery</a></p>
+    </header>
+    <p id="missing" hidden>The screenshots are missing. Run <code>pnpm gallery:account-entry</code> from the prototype folder, then reload this page.</p>
+    <noscript>Enable JavaScript to browse the gallery.</noscript>
+  </main>
+</body>
+</html>

@@ -28,6 +28,7 @@ export default defineConfig(({ mode }) => {
       'import.meta.env.VITE_FIXTURE_MODE': JSON.stringify(env.VITE_FIXTURE_MODE === 'true' ? 'true' : 'false'),
     },
     build: { outDir: '../../dist/teacher-web', emptyOutDir: true },
+    optimizeDeps: { include: ['pdf-lib'] },
     server: { strictPort: true, fs: { allow: [
       root + 'apps/teacher-web', root + 'node_modules', root + 'supabase/functions/_shared/contracts.ts',
     ] } },

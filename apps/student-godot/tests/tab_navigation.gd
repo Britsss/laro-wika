@@ -4,10 +4,14 @@ class ActivityProbe extends RefCounted:
 	var preview := false
 	var record := {"state":"active"}
 	var pauses := 0
+	var pause_succeeds := true
+	func voice_write_pending() -> bool:
+		return false
 	func control(action: String) -> void:
 		if action == "pause_activity":
 			pauses += 1
-			record.state = "paused"
+			if pause_succeeds:
+				record.state = "paused"
 	func gallery() -> void:
 		pass
 
@@ -26,6 +30,76 @@ func check(ok: bool, message: String) -> void:
 func settle() -> void:
 	for i in range(4):
 		await process_frame
+
+func full_screen(ws: Control, label: String) -> void:
+	check(not ws.shell.tabs.is_visible_in_tree(), label + " hides navigation")
+	check(ws.shell.compact_header.is_visible_in_tree() and not ws.shell.header.is_visible_in_tree(), label + " shows the compact header")
+
+func student_details(ws: Control) -> void:
+	var lesson := {"id": "story", "content": {"title": "Kuwento", "description": "", "pages": [{"text": "Isang kuwento."}], "questions": [], "glossary": []}}
+	var game := {"id": "game", "mode": "multiple_choice", "title": "Pili-salita", "instructions": "Piliin ang sagot.", "items": [{"id": "one"}]}
+	var keyboard := root.get_node("KeyboardLayout")
+	var notices := root.get_node("Notifications")
+	ws.open_lesson(lesson)
+	await settle()
+	check(ws.route == "overview", "Aralin opens the lesson overview")
+	full_screen(ws, "Lesson overview")
+	var back: Button = ws.shell.compact_header.find_children("*", "Button", true, false).front()
+	check(back.is_visible_in_tree() and not back.disabled, "compact header has a usable Back")
+	back.pressed.emit()
+	await settle()
+	check(ws.route == "lessons" and ws.shell.tabs.is_visible_in_tree(), "header Back restores Aralin and its navigation")
+
+	await ws.navigate(0)
+	ws.open_lesson(lesson, true)
+	await settle()
+	full_screen(ws, "Resumed reader")
+	keyboard._set_test_height(260)
+	await settle()
+	full_screen(ws, "Reader with keyboard")
+	keyboard._set_test_height(0)
+	await settle()
+	full_screen(ws, "Reader after keyboard dismissal")
+	ws.system_back()
+	check(ws.route == "overview", "system Back returns from reader to overview")
+	await ws.navigate(-1)
+	check(ws.route == "home" and ws.shell.tabs.is_visible_in_tree(), "overview returns to Home after direct resume")
+
+	await ws.navigate(2)
+	ws.data.reading = [{"lesson_id": lesson.id, "page": 0, "complete": true}]
+	ws.open_lesson(lesson)
+	full_screen(ws, "Completed lesson")
+	ws.activity_ui.open(lesson, game)
+	full_screen(ws, "Game instructions")
+	await ws.navigate(-1)
+	check(ws.route == "overview", "game instructions return to the lesson")
+	await ws.navigate(-1)
+	check(ws.route == "games" and ws.shell.tabs.is_visible_in_tree(), "lesson opened through Laro returns to Laro")
+
+	ws.activity_ui.open(lesson, game)
+	ws.pending = {"action": "start_activity", "operation_id": "fictional"}
+	await ws.navigate(-1)
+	check(ws.route == "activity_ready" and is_instance_valid(ws.confirm), "pending game start blocks exit")
+	notices.reset()
+	ws.pending = {}
+	await ws.navigate(-1)
+	check(ws.route == "games", "instructions opened through Laro return to Laro")
+	ws.activity_ui.open(lesson, game)
+	ws.activity_ui.record = {"kind": "practice", "lesson_id": lesson.id, "activity_id": game.id, "complete": true, "answers": []}
+	ws.route = "activity_cards"
+	ws.render()
+	full_screen(ws, "Flashcard review")
+	await ws.navigate(-1)
+	check(ws.route == "activity_result", "flashcard review returns to the result")
+	full_screen(ws, "Game result")
+	await ws.navigate(3)
+	check(ws.route == "progress" and ws.shell.tabs.is_visible_in_tree(), "results can open Progress and restore navigation")
+	await ws.navigate(2)
+	ws.activity_ui.open(lesson, game, true)
+	check(ws.shell.tabs.is_visible_in_tree(), "preview keeps its existing chrome")
+	ws.activity_ui.preview = false
+	ws.route = "games"
+	ws.render()
 
 func run() -> void:
 	root.get_node("GameAudio").set_preference("muted", true, false)
@@ -122,13 +196,23 @@ func run() -> void:
 	ws._student_fresh_until = 0
 	await ws.navigate(1)
 	check(ws.refresh_count == reads + 1, "student refreshes an expired workspace")
+	await student_details(ws)
 	var original_activity = ws.activity_ui
 	var activity := ActivityProbe.new()
 	ws.activity_ui = activity
 	ws.route = "activity_play"
 	ws.tab = 2
-	await ws.navigate(2)
-	check(activity.pauses == 1 and ws.route == "games", "active game pauses before returning to Games")
+	ws.dirty = true
+	await ws.navigate(-1)
+	check(activity.pauses == 0 and ws.route == "activity_play" and is_instance_valid(ws.confirm), "unsubmitted work is guarded before pausing")
+	root.get_node("Notifications").reset()
+	ws.dirty = false
+	activity.pause_succeeds = false
+	await ws.navigate(-1)
+	check(activity.pauses == 1 and ws.route == "activity_play", "failed pause keeps the game open")
+	activity.pause_succeeds = true
+	await ws.navigate(-1)
+	check(activity.pauses == 2 and ws.route == "games", "active game pauses before returning to Laro")
 	ws.activity_ui = original_activity
 	ws.teacher = true
 	ws.route = "account_credentials"

@@ -16,11 +16,17 @@ var student_header_rail: Control
 var student_nav_style: StyleBoxFlat
 static var home_textures: Dictionary = {}
 var teacher_focused := false
+var teacher_paper_margin: MarginContainer
+var teacher_classroom_page := ""
+var teacher_frame_face: StyleBoxFlat
+var teacher_home_scrollbar: VScrollBar
+var teacher_scroll_sheet: Control
 var compact_header: Control
 var desk_heading: Control
 var keyboard_nav_allowed := true
+var full_screen_student := false
 
-func build(teacher: bool, title: String, subtitle: String, tab: int, focused: bool, navigate: Callable, student_home := false, teacher_home_mode := false, remake := false) -> void:
+func build(teacher: bool, title: String, subtitle: String, tab: int, focused: bool, navigate: Callable, student_home := false, teacher_home_mode := false, remake := false, compact_student := false) -> void:
 	teacher_home = teacher
 	teacher_task = teacher and not teacher_home_mode
 	student_remake = remake and not teacher
@@ -28,7 +34,7 @@ func build(teacher: bool, title: String, subtitle: String, tab: int, focused: bo
 	if student_remake:
 		home_mode = true
 		layout_home()
-		_build_student(title, subtitle, tab, focused, navigate)
+		_build_student(title, subtitle, tab, focused, navigate, compact_student)
 		return
 	teacher_focused = focused
 	home_mode = student_home or teacher
@@ -137,6 +143,7 @@ func build(teacher: bool, title: String, subtitle: String, tab: int, focused: bo
 	# Let long greetings grow without overlapping the scroll pane.
 	words.resized.connect(func(): header.custom_minimum_size.y = maxf(230 if focused else 292, words.position.y + words.size.y + 24))
 	scroll = ScrollContainer.new()
+	Presentation.style_student_scrollbar(scroll.get_v_scroll_bar())
 	KeyboardLayout.register_pane(scroll)
 	scroll.name = "WorkspaceScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -247,6 +254,8 @@ func home_art(asset: String, dimensions: Vector2) -> TextureRect:
 
 func home_button(value: String, action: Callable, primary := false) -> Button:
 	var target := Button.new()
+	if teacher_home:
+		target.set_meta("teacher_workspace_press", true)
 	# Let touch drags bubble to the paper pane; ordinary button presses are
 	# still consumed by BaseButton and cancelled by scroll-begin notification.
 	target.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -287,6 +296,8 @@ func home_button(value: String, action: Callable, primary := false) -> Button:
 func _reveal_home_focus(target: Control) -> void:
 	if not is_instance_valid(target) or not target.has_focus() or not is_instance_valid(scroll) or not scroll.is_ancestor_of(target):
 		return
+	if target.has_meta("student_tab_press") and not target.has_focus(true):
+		return
 	# Convert through both transforms to support either Home scaling policy.
 	var rect := scroll.get_global_transform_with_canvas().affine_inverse() * target.get_global_transform_with_canvas() * Rect2(Vector2.ZERO, target.size)
 	if rect.end.y > scroll.size.y - 12:
@@ -307,6 +318,7 @@ func _build_home(title: String, subtitle: String, navigate: Callable, selected_t
 	if teacher_home:
 		outline = home_box(Color("fbf8ed"), Color.TRANSPARENT, 0, 0, 0)
 		outline.set_border_width_all(0)
+		teacher_frame_face = outline
 	frame.add_theme_stylebox_override("panel", outline)
 	add_child(frame)
 	var stack := VBoxContainer.new()
@@ -400,18 +412,23 @@ func _build_home(title: String, subtitle: String, navigate: Callable, selected_t
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	stack.add_child(scroll)
-	var scrollbar_style := StyleBoxFlat.new()
-	scrollbar_style.bg_color = Color("bacb9c") if teacher_home else Color("c6b5d6")
-	scrollbar_style.set_corner_radius_all(3)
-	scrollbar_style.set_content_margin_all(3)
-	scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber", scrollbar_style)
-	scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_highlight", scrollbar_style)
-	scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_pressed", scrollbar_style)
-	var track := StyleBoxFlat.new()
-	track.bg_color = Color("fff9ec")
-	track.content_margin_left = 3
-	track.content_margin_right = 3
-	scroll.get_v_scroll_bar().add_theme_stylebox_override("scroll", track)
+	if teacher_home and not teacher_task:
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	if teacher_home:
+		var scrollbar_style := StyleBoxFlat.new()
+		scrollbar_style.bg_color = Color("bacb9c")
+		scrollbar_style.set_corner_radius_all(3)
+		scrollbar_style.set_content_margin_all(3)
+		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber", scrollbar_style)
+		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_highlight", scrollbar_style)
+		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_pressed", scrollbar_style)
+		var track := StyleBoxFlat.new()
+		track.bg_color = Color("fff9ec")
+		track.content_margin_left = 3
+		track.content_margin_right = 3
+		scroll.get_v_scroll_bar().add_theme_stylebox_override("scroll", track)
+	else:
+		Presentation.style_student_scrollbar(scroll.get_v_scroll_bar())
 	var margin := MarginContainer.new()
 	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_left", 18)
@@ -419,11 +436,11 @@ func _build_home(title: String, subtitle: String, navigate: Callable, selected_t
 	margin.add_theme_constant_override("margin_top", 16 if teacher_home else 9)
 	margin.add_theme_constant_override("margin_bottom", 24)
 	if teacher_home:
-		margin.resized.connect(func():
-			var gutter := roundi(maxf(0, (size.x - 414) / 2)) + (15 if size.x <= 340 else 18)
-			margin.add_theme_constant_override("margin_left", gutter)
-			margin.add_theme_constant_override("margin_right", gutter))
+		teacher_paper_margin = margin
+		resized.connect(_layout_teacher_paper)
 	scroll.add_child(margin)
+	if teacher_home:
+		_build_teacher_home_scrollbar(stack)
 	content = VBoxContainer.new()
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.add_theme_constant_override("separation", 12 if teacher_home else 16)
@@ -504,6 +521,8 @@ func layout_home() -> void:
 	const Layout = preload("res://scripts/TeacherLayout.gd")
 	if teacher_home or (student_remake and proportional_student):
 		Layout.apply(self)
+		if teacher_home:
+			_layout_teacher_paper()
 	else:
 		var canvas := get_viewport().get_stretch_transform().get_scale()
 		var area := KeyboardLayout.area_pixels()
@@ -516,17 +535,73 @@ func layout_home() -> void:
 	if student_remake:
 		_layout_student_rails()
 
-func configure_keyboard_header(title: String, back: Callable, nav_allowed: bool) -> void:
-	compact_header = KeyboardLayout.compact_header(header, compact_header, title, back, "← Bumalik", teacher_home)
+func _layout_teacher_paper() -> void:
+	var illustrated := not teacher_task or teacher_classroom_page == "classes"
+	var compact_home := illustrated and size.x < 710
+	var rail_width := (520.0 if compact_home else 916.0) if illustrated else 414.0
+	if teacher_classroom_page in ["class_create", "class_hub", "detail"]:
+		rail_width = 560.0
+	var gutter := roundi(maxf(0, (size.x - rail_width) / 2))
+	var inset_task := teacher_task and teacher_classroom_page in ["", "detail"]
+	if inset_task:
+		gutter += 15 if size.x <= 340 else 18
+	for edge in ["left", "right"]:
+		teacher_paper_margin.add_theme_constant_override("margin_" + edge, gutter)
+	teacher_paper_margin.add_theme_constant_override("margin_top", 16 if inset_task else 0)
+	teacher_paper_margin.add_theme_constant_override("margin_bottom", 24 if inset_task else 0)
+	teacher_frame_face.bg_color = Color("fff9eb") if compact_home or teacher_classroom_page in ["class_create", "class_hub", "detail"] else Color("fbf8ed")
+
+func _build_teacher_home_scrollbar(stack: VBoxContainer) -> void:
+	# Keep the visible rail outside the scroll container's content sizing.
+	var overlay := Node2D.new()
+	stack.add_child(overlay)
+	teacher_home_scrollbar = VScrollBar.new()
+	teacher_home_scrollbar.name = "TeacherHomeScrollbar"
+	teacher_home_scrollbar.hide()
+	overlay.add_child(teacher_home_scrollbar)
+	_style_slim_scrollbar(teacher_home_scrollbar, Color("bacb9c"), Color("708850"))
+	var native := scroll.get_v_scroll_bar()
+	native.share(teacher_home_scrollbar)
+	native.changed.connect(_layout_teacher_home_scrollbar, CONNECT_DEFERRED)
+	teacher_paper_margin.resized.connect(_layout_teacher_home_scrollbar, CONNECT_DEFERRED)
+	scroll.resized.connect(_layout_teacher_home_scrollbar, CONNECT_DEFERRED)
+
+func set_teacher_scroll_sheet(sheet: Control) -> void:
+	teacher_scroll_sheet = sheet
+	sheet.item_rect_changed.connect(_layout_teacher_home_scrollbar, CONNECT_DEFERRED)
+	_layout_teacher_home_scrollbar.call_deferred()
+
+func _layout_teacher_home_scrollbar() -> void:
+	var bar := teacher_home_scrollbar
+	var show_bar := not teacher_task and is_instance_valid(teacher_scroll_sheet) and bar.max_value - bar.min_value > bar.page + 0.5
+	if not show_bar:
+		bar.hide()
+		return
+	var pane_rect := scroll.get_rect()
+	# The paper margin moves with scrolling. Measure the sheet inside that margin.
+	var sheet_rect := teacher_paper_margin.get_global_transform().affine_inverse() * teacher_scroll_sheet.get_global_rect()
+	var sheet_corner := teacher_scroll_sheet.get_theme_stylebox("panel") as StyleBoxFlat
+	var track_top := minf(pane_rect.position.y + sheet_rect.position.y + sheet_corner.corner_radius_top_right, pane_rect.end.y)
+	var track_width := bar.get_combined_minimum_size().x
+	bar.position = Vector2(minf(pane_rect.position.x + sheet_rect.end.x, pane_rect.end.x) - track_width, track_top)
+	bar.size = Vector2(track_width, pane_rect.end.y - track_top)
+	bar.visible = bar.size.y > 0 and track_top < pane_rect.end.y
+
+func configure_keyboard_header(title: String, back: Callable, nav_allowed: bool, full_screen := false) -> void:
+	compact_header = KeyboardLayout.compact_header(header, compact_header, title, back, "Bumalik", teacher_home)
 	keyboard_nav_allowed = nav_allowed
+	full_screen_student = full_screen
 
 func layout_keyboard() -> void:
-	KeyboardLayout.set_compact(desk_heading if is_instance_valid(desk_heading) else header, compact_header)
+	var editing := KeyboardLayout.height > 0
+	if is_instance_valid(compact_header):
+		compact_header.match_form_scale = editing and (teacher_home or proportional_student)
+	KeyboardLayout.set_compact(desk_heading if is_instance_valid(desk_heading) else header, compact_header, full_screen_student)
 	if is_instance_valid(tabs) and is_instance_valid(compact_header):
 		var navigation: Control = tabs if tabs.get_parent() == self else tabs.get_parent()
-		navigation.visible = keyboard_nav_allowed and KeyboardLayout.height == 0
+		navigation.visible = keyboard_nav_allowed and not full_screen_student and not editing
 
-func _build_student(title: String, subtitle: String, selected_tab: int, focused: bool, navigate: Callable) -> void:
+func _build_student(title: String, subtitle: String, selected_tab: int, focused: bool, navigate: Callable, compact: bool) -> void:
 	theme = preload("res://assets/EntryTheme.tres").duplicate()
 	theme.default_font = preload("res://scripts/Typography.gd").font("body", 2.0)
 	theme.default_font_size = 16
@@ -577,10 +652,11 @@ func _build_student(title: String, subtitle: String, selected_tab: int, focused:
 	resized.connect(_layout_student_rails)
 	resized.connect(_restore_student_height, CONNECT_DEFERRED)
 	minimum_size_changed.connect(layout_home, CONNECT_DEFERRED)
-	update_student(title, subtitle, selected_tab, focused, navigate, not student_task)
+	update_student(title, subtitle, selected_tab, focused, navigate, not student_task, compact)
 
-func update_student(title: String, subtitle: String, selected_tab: int, focused: bool, navigate: Callable, is_home: bool) -> void:
+func update_student(title: String, subtitle: String, selected_tab: int, focused: bool, navigate: Callable, is_home: bool, compact := false) -> void:
 	student_task = not is_home
+	student_header_rail = null
 	var nav := tabs.get_parent()
 	var stack := nav.get_parent()
 	for previous in [header, scroll]:
@@ -589,12 +665,18 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 			previous.queue_free()
 	for i in tabs.get_child_count():
 		var target := tabs.get_child(i) as Button
-		var normal: StyleBox = home_box(Color("efe7f8"), Color("ded0eb"), 13, 0, 0) if i == selected_tab else StyleBoxEmpty.new()
+		var selected := i == selected_tab
+		var normal: StyleBox = home_box(Color("efe7f8"), Color("ded0eb"), 13, 0, 0) if selected else StyleBoxEmpty.new()
 		target.add_theme_stylebox_override("normal", normal)
 		target.add_theme_stylebox_override("disabled", normal)
+		var held := home_box(Color("e6d8f3") if selected else Color("f4ecfa"), Color("d6c3ea"), 13, 0, 0)
+		held.set_border_width_all(1 if selected else 0)
+		for state in ["pressed", "hover_pressed"]:
+			target.add_theme_stylebox_override(state, held)
 	header = Control.new()
 	header.name = "HomeHeader"
-	header.custom_minimum_size.y = 140 if student_task else 164
+	header.custom_minimum_size.y = 172 if is_home else (88 if compact else 140)
+	header.clip_contents = is_home or compact
 	stack.add_child(header)
 	var courtyard := home_art("entry/school-courtyard-v1.webp", Vector2.ZERO)
 	courtyard.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
@@ -603,7 +685,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	var fade := TextureRect.new()
 	var texture := GradientTexture2D.new()
 	var gradient := Gradient.new()
-	gradient.colors = PackedColorArray([Color("fffaf088"),Color("fffaf0")])
+	gradient.colors = PackedColorArray([Color("fffaf000"),Color("fffaf021")]) if is_home or compact else PackedColorArray([Color("fffaf088"),Color("fffaf0")])
 	texture.gradient = gradient
 	texture.fill_to = Vector2(0,1)
 	fade.texture = texture
@@ -619,37 +701,60 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	logo.position = Vector2(18,12)
 	logo.size = Vector2(100,52)
 	header.add_child(logo)
-	var account := home_button("← Bumalik" if focused else "Ako", func(): navigate.call(-1 if focused else 4))
-	account.set_meta("audio_cue", "ui-back" if focused else "ui-tap")
-	account.name = "HomeAccount"
-	account.set_meta("wrap_text", false)
-	account.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
-	account.offset_left = -132 if focused else -92
-	account.offset_right = -18
-	account.offset_top = 16
-	account.offset_bottom = 60
-	header.add_child(account)
-	var greeting := VBoxContainer.new()
-	greeting.name = "HomeGreeting"
-	greeting.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
-	greeting.offset_left = 18
-	greeting.offset_right = -18 if student_task or title.length() > 30 else -90
-	greeting.offset_top = 75
-	greeting.add_theme_constant_override("separation", 5)
-	header.add_child(greeting)
-	greeting.add_child(home_text(subtitle if student_task else "Tara, tuklas tayo!", 14, Color("6942a0")))
-	greeting.add_child(home_text(title, 24 if student_task or title.length() > 30 else 28, Color("3e304c"), 600))
-	greeting.resized.connect(func(): header.custom_minimum_size.y = maxf(140 if student_task else 164, greeting.position.y + greeting.size.y + 16))
-	if not student_task and title.length() <= 30:
-		var mascot := home_art("workspace/addie.png",Vector2.ZERO)
-		mascot.name = "MotionMascot"
-		mascot.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_RIGHT)
-		mascot.offset_left = -92
-		mascot.offset_right = -14
-		mascot.offset_top = -100
-		mascot.offset_bottom = -5
-		header.add_child(mascot)
+	if is_home:
+		var cast := home_art("entry/welcome-group-v1.webp", Vector2.ZERO)
+		cast.name = "HomeCast"
+		header.add_child(cast)
+	if is_home or compact:
+		var lip := Panel.new()
+		lip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var paper := home_box(Color("fffaf0"), Color("fffdf6"), 28, 0, 0)
+		paper.corner_radius_bottom_left = 0
+		paper.corner_radius_bottom_right = 0
+		paper.set_border_width_all(0)
+		paper.border_width_top = 2
+		# Keep the antialiased bottom edge below the clipped header.
+		paper.expand_margin_bottom = 3.0
+		lip.add_theme_stylebox_override("panel", paper)
+		lip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+		lip.offset_top = -22
+		header.add_child(lip)
+	if not is_home and (focused or not compact):
+		var account := home_button("Bumalik" if focused else "Ako", func(): navigate.call(-1 if focused else 4))
+		account.set_meta("audio_cue", "ui-back" if focused else "ui-tap")
+		account.name = "HomeAccount"
+		account.set_meta("wrap_text", false)
+		if focused:
+			account.autowrap_mode = TextServer.AUTOWRAP_OFF
+			account.icon = preload("res://scripts/StudentEntryButton.gd").BACK
+			account.expand_icon = true
+			account.add_theme_constant_override("icon_max_width", 24)
+			account.add_theme_constant_override("h_separation", 4)
+			# The workspace uses viewport-sized controls rather than the entry canvas.
+			preload("res://scripts/StudentEntryButton.gd").style(account, false, true, true)
+			account.custom_minimum_size.x = 114
+		account.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+		account.offset_left = -18 - maxf(74, account.get_combined_minimum_size().x)
+		account.offset_right = -18
+		account.offset_top = 16
+		account.offset_bottom = 64 if compact else 60
+		if compact:
+			account.custom_minimum_size.y = 48
+		header.add_child(account)
+	if not is_home and not compact:
+		var greeting := VBoxContainer.new()
+		greeting.name = "HomeGreeting"
+		greeting.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
+		greeting.offset_left = 18
+		greeting.offset_right = -18
+		greeting.offset_top = 75
+		greeting.add_theme_constant_override("separation", 5)
+		header.add_child(greeting)
+		greeting.add_child(home_text(subtitle, 14, Color("6942a0")))
+		greeting.add_child(home_text(title, 24, Color("3e304c"), 600))
+		greeting.resized.connect(func(): header.custom_minimum_size.y = maxf(140, greeting.position.y + greeting.size.y + 16))
 	scroll = ScrollContainer.new()
+	Presentation.style_student_scrollbar(scroll.get_v_scroll_bar())
 	KeyboardLayout.register_pane(scroll)
 	scroll.name = "WorkspaceScroll"
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -661,7 +766,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	for edge in ["left","right"]:
 		margin.add_theme_constant_override("margin_"+edge, 18)
-	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_top", 4 if is_home else 12)
 	margin.add_theme_constant_override("margin_bottom", 28)
 	scroll.add_child(margin)
 	content = VBoxContainer.new()
@@ -676,18 +781,31 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	student_header_rail.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	header.add_child(student_header_rail)
 	for child in header.get_children():
-		if child not in [courtyard, fade, student_header_rail]:
+		if child not in [courtyard, fade, student_header_rail] and not child is Panel:
 			child.reparent(student_header_rail,false)
+	if is_home or compact:
+		header.move_child(student_header_rail, 2)
 	header.resized.connect(_layout_student_rails)
 	scroll.get_v_scroll_bar().visibility_changed.connect(_layout_student_rails)
 	_layout_student_rails()
 
+func _style_slim_scrollbar(scrollbar: VScrollBar, resting: Color, dragging: Color) -> void:
+	var track := home_box(Color.TRANSPARENT, Color.TRANSPARENT, 0, 0, 0)
+	track.set_border_width_all(0)
+	track.content_margin_left = 3
+	track.content_margin_right = 3
+	var thumb := home_box(resting, Color.TRANSPARENT, 4, 0, 0)
+	thumb.set_border_width_all(0)
+	var active_thumb := thumb.duplicate() as StyleBoxFlat
+	active_thumb.bg_color = dragging
+	scrollbar.add_theme_stylebox_override("scroll", track)
+	scrollbar.add_theme_stylebox_override("grabber", thumb)
+	scrollbar.add_theme_stylebox_override("grabber_highlight", active_thumb)
+	scrollbar.add_theme_stylebox_override("grabber_pressed", active_thumb)
+
 func student_gutter() -> int:
 	var width := _student_available_width()
 	return roundi(maxf(16 if width < 350 else 20,(width-720)/2))
-
-func student_inner_width() -> float:
-	return maxf(1, _student_available_width() - 2 * student_gutter())
 
 func _student_available_width() -> float:
 	# Use the available width, even while a child's minimum size is settling.
@@ -720,20 +838,41 @@ func _layout_student_rails() -> void:
 	student_header_rail.position = Vector2(maxf(0,(size.x-760)/2),0)
 	student_header_rail.size = Vector2(minf(760,size.x),header.size.y)
 	var inset := 16 if size.x < 350 else 20
-	var greeting := student_header_rail.get_node("HomeGreeting") as VBoxContainer
-	greeting.offset_left = inset
-	# Preserve the space reserved for Addie on short Home greetings.
-	var mascot := student_header_rail.get_node_or_null("MotionMascot")
-	greeting.offset_right = -inset-(76 if mascot else 0)
-	var account := student_header_rail.get_node("HomeAccount") as Button
-	account.offset_left = -inset-(114 if account.text == "← Bumalik" else 74)
-	account.offset_right = -inset
 	var logo := student_header_rail.get_child(0) as Control
-	logo.position.x = inset
+	if student_task:
+		logo.position.x = inset
+		var greeting := student_header_rail.get_node_or_null("HomeGreeting") as VBoxContainer
+		if greeting:
+			greeting.offset_left = inset
+			greeting.offset_right = -inset
+		var account := student_header_rail.get_node_or_null("HomeAccount") as Button
+		if account:
+			account.offset_left = -inset - maxf(74, account.get_combined_minimum_size().x)
+			account.offset_right = -inset
+		return
+	var pixels_per_unit := scale.y * get_viewport().get_stretch_transform().get_scale().y
+	var available_height := KeyboardLayout.area_pixels().size.y / pixels_per_unit
+	var hero_height := clampf(available_height * 0.22, 110, 176)
+	header.custom_minimum_size.y = hero_height
+	var cast := student_header_rail.get_node("HomeCast") as TextureRect
+	var compact := hero_height < 145
+	var logo_width := 105.0 if compact else 134.0
+	var gap := 12.0 if compact else 16.0
+	var cast_width := clampf(student_header_rail.size.x - logo_width - gap - 20, 0, (hero_height - 17) * 1.34)
+	var cast_height := cast_width / 1.34
+	logo.size = Vector2(logo_width, logo_width * 0.51)
+	cast.size = Vector2(cast_width, cast_height)
+	var start := (student_header_rail.size.x - logo_width - cast_width - gap) / 2
+	logo.position = Vector2(start, (hero_height - logo.size.y) / 2 - 10)
+	cast.position = Vector2(start + logo_width + gap, hero_height - cast_height - 15)
 
 
 func update_teacher(title: String, selected_tab: int, focused: bool, is_home: bool) -> void:
 	teacher_task = not is_home
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER if is_home else ScrollContainer.SCROLL_MODE_AUTO
+	teacher_scroll_sheet = null
+	_layout_teacher_home_scrollbar()
+	_layout_teacher_paper()
 	teacher_focused = focused
 	var long_greeting := title.length() > 30
 	var greeting := header.find_child("HomeGreeting", true, false) as VBoxContainer

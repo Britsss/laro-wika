@@ -34,8 +34,8 @@ export function validateRoster(input: unknown): { rows: RosterRow[]; issues: Row
   return { rows, issues };
 }
 export function assertPassword(password: unknown): asserts password is string {
-  if (typeof password !== 'string' || password.length < 12 || password.length > 128)
-    throw new AppError(400, 'invalid_password', 'Use a password with 12–128 characters.');
+  if (typeof password !== 'string' || [...password].length < 15 || new TextEncoder().encode(password).length > 72)
+    throw new AppError(400, 'invalid_password', 'Gumamit ng hindi bababa sa 15 karakter at hanggang 72 byte.');
 }
 export function requireUuid(value: unknown): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))

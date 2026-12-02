@@ -180,13 +180,6 @@ func run() -> void:
 	await capture("teacher-report-loading")
 	await create_timer(0.45).timeout
 	check(not cached.body.has_node("WorkspaceLoading") and not cached.report.is_empty(), "report replaces the loading panel after it arrives")
-	cached.route = "starter_library"
-	cached.render()
-	var library_status: Label = cached.body.get_node("WorkspaceLoading").find_child("ProgressMessage", true, false)
-	check(library_status.text.contains("panimulang aralin") and not cached.busy, "the starter library uses the shared loading panel")
-	await process_frame
-	await process_frame
-	check(not cached.body.has_node("WorkspaceLoading") and not cached.activity_editor.starters.is_empty(), "the loaded library replaces its loading panel")
 	cached.free()
 
 	backend.set_script(RequestBackend)

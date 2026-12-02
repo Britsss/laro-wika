@@ -1,10 +1,8 @@
 extends RefCounted
+const UiIcon := preload("res://scripts/UiIcon.gd")
 var w
 var activity: Dictionary = {}
 var item_index := 0
-var starters: Array = []
-var library_loading := false
-var library_failed := false
 const NAMES = preload("res://scripts/ActivityWorkspace.gd").NAMES
 
 func _init(workspace) -> void:
@@ -24,20 +22,21 @@ func enable_v2() -> void:
 
 func overview() -> void:
 	var standalone: bool = w.editor.content.get("kind", "lesson") == "game"
-	w.label("Hiwalay na laro" if standalone else "Mga laro · hanggang walong uri", 31)
-	w.label("Isang laro, walang kailangang babasahin." if standalone else "Maaaring walang laro ang aralin. Bawat uri ay maaaring idagdag nang isang beses.", 24)
+	w.aralin_section("Hiwalay na laro" if standalone else "Mga laro · opsyonal")
 	for a in w.editor.content.get("activities", []):
-		w.card(str(NAMES[a.mode]), str(a.title) + " · %s gawain" % a.items.size(), func():
+		var card: VBoxContainer = w.teacher_ui.detail_card(str(a.title), str(NAMES[a.mode]) + " · %s gawain" % a.items.size())
+		w.button("I-edit ang laro", func():
 			w.collect_editor()
 			activity = a.duplicate(true)
 			item_index = 0
 			w.route = "activity_editor"
-			w.render(), "I-edit ang laro")
+			w.render(), true, card)
 		w.button("Silipin ang " + str(NAMES[a.mode]), func():
 			w.collect_editor()
 			w.activity_ui.open({"id":w.editor.id,"content":w.editor.content}, a, true), true)
 	if standalone and not w.editor.content.get("activities", []).is_empty():
 		return
+	var choices: HFlowContainer
 	for mode in NAMES:
 		var exists := false
 		for a in w.editor.content.get("activities", []):
@@ -46,13 +45,21 @@ func overview() -> void:
 		if mode == "multiple_choice" and not w.editor.content.questions.is_empty():
 			exists = true
 		if not exists:
-			w.button("+ " + str(NAMES[mode]), func():
+			if choices == null:
+				choices = HFlowContainer.new()
+				choices.add_theme_constant_override("h_separation", 8)
+				choices.add_theme_constant_override("v_separation", 8)
+				w.body.add_child(choices)
+			var choice: Button = w.button(str(NAMES[mode]), func():
 				w.collect_editor()
 				enable_v2()
-				activity = {"id":"game-"+str(w._uuid()).substr(0,8),"mode":mode,"title":NAMES[mode],"instructions":"Basahin, pumili at kumpirmahin. Basahin ang paliwanag bago magpatuloy.","items":[new_item(mode)]}
+				activity = {"id":"game-"+str(w._uuid()).substr(0,8),"mode":mode,"title":NAMES[mode],"instructions":w.activity_ui.SPOKEN_INSTRUCTIONS if mode == "spoken_answer" else "Basahin, pumili at kumpirmahin. Basahin ang paliwanag bago magpatuloy.","items":[new_item(mode)]}
 				item_index = 0
 				w.route = "activity_editor"
-				w.render(), true)
+				w.render(), true, choices)
+			UiIcon.button(choice, UiIcon.ADD)
+			choice.custom_minimum_size = Vector2(136, 48)
+			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
 func new_item(mode: String) -> Dictionary:
 	var i: Dictionary = {"id":"item-"+str(w._uuid()).substr(0,8),"prompt":"","explanation":""}
@@ -73,13 +80,13 @@ func new_item(mode: String) -> Dictionary:
 			i.tokens = [{"id":"token-1","text":""},{"id":"token-2","text":""}]
 			i.solution = ["token-1","token-2"]
 			i.example = ""
-		"typed_answer":
+		"typed_answer", "spoken_answer":
 			i.accepted = [""]
 			i.hint = ""
 	return i
 
 func options(id: String, title: String, labels: Array, selected: int) -> void:
-	w.label(title, 24)
+	w.body.add_child(w.shell.home_text(title, 16, Color("443354")))
 	var option := OptionButton.new()
 	option.accessibility_name = title
 	option.custom_minimum_size.y = 48
@@ -95,7 +102,7 @@ func options(id: String, title: String, labels: Array, selected: int) -> void:
 func show_editor() -> void:
 	w.field("activity_title", "Pamagat ng laro", activity.title)
 	w.field("activity_instructions", "Panuto", activity.instructions, true)
-	w.label("Gawain %s sa %s" % [item_index+1, activity.items.size()], 26)
+	w.aralin_section("Gawain %s sa %s" % [item_index+1, activity.items.size()])
 	var i: Dictionary = activity.items[item_index]
 	w.field("activity_prompt", "Salita o tanong", i.prompt, true)
 	if i.has("passage"):
@@ -105,7 +112,7 @@ func show_editor() -> void:
 			w.field("activity_choice_"+str(n), "Pagpipilian " + str(n+1), i.choices[n])
 		options("activity_solution", "Tamang sagot", ["Pagpipilian 1","Pagpipilian 2","Pagpipilian 3"], int(i.solution))
 	if i.has("left"):
-		w.label("Mga kahulugan" if activity.mode == "matching" else "Mga pangkat", 28)
+		w.aralin_section("Mga kahulugan" if activity.mode == "matching" else "Mga pangkat")
 		for n in range(i.right.size()):
 			w.field("right_"+str(n), "Kahulugan o pangkat " + str(n+1), i.right[n].text)
 		for n in range(i.left.size()):
@@ -134,7 +141,7 @@ func show_editor() -> void:
 					i.right.append({"id":"right-"+str(i.right.size()+1),"text":""})
 				w.render(), true)
 	if i.has("tokens"):
-		w.label("Mga bahagi ng pangungusap", 28)
+		w.aralin_section("Mga bahagi ng pangungusap")
 		for n in range(i.tokens.size()):
 			w.field("token_"+str(n), "Bahagi " + str(n+1), i.tokens[n].text)
 		w.button("Magdagdag ng bahagi", func():
@@ -144,7 +151,7 @@ func show_editor() -> void:
 				i.tokens.append({"id":token_id,"text":""})
 				i.solution.append(token_id)
 			w.render(), true)
-		w.label("Pagsasanay ito. Ang halimbawang pangungusap ay gabay, hindi awtomatikong marka.", 24)
+		w.teacher_ui.detail_note("Pagsasanay ito. Ang halimbawang pangungusap ay gabay, hindi awtomatikong marka.")
 	if i.has("meaning"):
 		w.field("activity_meaning", "Kahulugan", i.meaning, true)
 	if i.has("example"):
@@ -152,7 +159,8 @@ func show_editor() -> void:
 	if i.has("accepted"):
 		w.field("activity_accepted", "Mga tinatanggap na sagot · isa sa bawat linya", "\n".join(i.accepted), true)
 		w.field("activity_hint", "Pahiwatig · opsyonal", i.hint)
-		w.label("Hindi mahalaga ang laki ng letra at sobrang espasyo. Mahalaga ang baybay, bantas at mga tuldik.", 23)
+		if activity.mode == "typed_answer":
+			w.teacher_ui.detail_note("Hindi mahalaga ang laki ng letra at sobrang espasyo. Mahalaga ang baybay, bantas at mga tuldik.")
 	w.field("activity_explanation", "Paliwanag pagkatapos kumpirmahin", i.explanation, true)
 	if item_index > 0:
 		w.button("Nakaraang gawain", func():
@@ -176,8 +184,9 @@ func show_editor() -> void:
 			activity.items.remove_at(item_index)
 			item_index = maxi(0,item_index-1)
 			w.render(), true)
-	w.button("Isama sa draft ng aralin", keep)
-	w.button("Alisin ang larong ito", func():
+	w._teacher_home_divider(w.body)
+	w.teacher_ui.detail_action("Isama sa draft ng laro" if w.editor.content.get("kind", "lesson") == "game" else "Isama sa draft ng aralin", keep)
+	w.teacher_ui.detail_risk_action("Alisin ang larong ito", func():
 		w.popup("Alisin ang laro sa draft?", "Hindi nito binabago ang nailathalang aralin.", func():
 			var remaining: Array = []
 			for a in w.editor.content.activities:
@@ -186,7 +195,7 @@ func show_editor() -> void:
 			w.editor.content.activities = remaining
 			w.dirty = true
 			w.route = "editor"
-			w.render()), true)
+			w.render()))
 
 func collect() -> void:
 	if not w.edit_fields.has("activity_title"):
@@ -230,27 +239,3 @@ func keep() -> void:
 	w.dirty = true
 	w.route = "editor"
 	w.render()
-
-func show_library() -> void:
-	if library_failed:
-		w.card("Hindi mabuksan ang mga aralin", "Subukang buksan muli ang aklatan.", _load_library, "Subukan muli")
-		return
-	if starters.is_empty():
-		w.show_loading_status()
-		if not library_loading:
-			library_loading = true
-			_load_library.call_deferred()
-		return
-	for preset in starters:
-		w.card(preset.content.title, preset.content.description, w.new_draft.bind(preset.content), "Gamitin bilang draft")
-
-func _load_library() -> void:
-	if not is_instance_valid(w) or not w.is_inside_tree():
-		return
-	var presets = JSON.parse_string(FileAccess.get_file_as_string("res://content/filipino6.json"))
-	library_loading = false
-	library_failed = not (presets is Array and not presets.is_empty())
-	if not library_failed:
-		starters = presets
-	if w.route == "starter_library":
-		w.render()

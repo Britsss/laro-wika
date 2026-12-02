@@ -161,6 +161,7 @@ func _run() -> void:
 	await existing_teacher_signup()
 	await teacher_journey()
 	await student_behaviors()
+	await form_guidance()
 	await entry_matrix()
 	var report := JSON.stringify({"checks":checks,"failures":failures,"engine":Engine.get_version_info().string,"source_fixture_only":true})
 	print(report)
@@ -179,24 +180,19 @@ func existing_teacher_signup() -> void:
 	app.fields.replacement.text = "DifferentSignup!2026"
 	app.fields.confirmation.text = "DifferentSignup!2026"
 	await app._teacher_password_next()
-	check(app.screen == "teacher_details" and has_field_error("email"), "registered email blocks signup before OTP and opens an actionable modal")
-	check(not app.fields.has("verification") and not app.fields.has("replacement") and backend.token.is_empty(), "registered signup clears passwords and creates no verification session")
-	app.fields.email.text = "  TEACHER@example.test  "
-	await app._teacher_details_next()
-	check(app.screen == "teacher_details" and not app.fields.has("replacement"), "known registered email cannot advance again with different case or whitespace")
-	app.fields.email.text = "teacher@example.test"
-	await capture("registered-email-blocked")
-	root.get_node("Notifications")._present()
-	root.get_node("Notifications")._close(false)
-	check(app.screen == "teacher_details" and app.teacher_flow == "recovery" and app.fields.email.text == "teacher@example.test", "registered email recovery shortcut preserves email without sending automatically")
-	app._start_teacher("signup")
-	await app._teacher_details_next()
-	app.fields.replacement.text = "DifferentSignup!2026"
-	app.fields.confirmation.text = "DifferentSignup!2026"
-	await app._teacher_password_next()
-	root.get_node("Notifications")._present()
-	root.get_node("Notifications")._close(true)
-	check(app.screen == "teacher_login" and app.fields.identity.text == "teacher@example.test" and app.fields.password.text.is_empty(), "existing signup leads to sign-in with preserved email and no signup password")
+	check(app.screen == "teacher_verify" and backend.token.is_empty(), "registered signup shows the neutral verification screen")
+	await capture("registered-email-neutral")
+	dismiss_notices()
+	app.fields.verification.text = "12345678"
+	await app._teacher_verify()
+	check(app.screen == "teacher_verify" and backend.token.is_empty(), "registered signup cannot establish a verified session")
+	dismiss_notices()
+	app.find_child("VerificationHelpToggle", true, false).pressed.emit()
+	app.find_child("VerificationRecovery", true, false).pressed.emit()
+	check(app.screen == "teacher_details" and app.teacher_flow == "recovery" and app.fields.email.text == "teacher@example.test", "recovery shortcut preserves email without sending automatically")
+	check(app._pending_signup_password.is_empty(), "leaving verification discards the signup password")
+	app.show_login(false)
+	check(app.fields.identity.text == "teacher@example.test" and app.fields.password.text.is_empty(), "sign-in preserves email and clears password")
 	app.fields.password.text = "FictionalTeacher!2026"
 	await app._submit_login()
 	check(app.screen == "teacher_home", "original password still signs in after duplicate signup")
@@ -375,6 +371,52 @@ func check_held_button(button: Button, name: String) -> void:
 	mouse.pressed = false
 	root.push_input(mouse, true)
 	await process_frame
+
+func form_guidance() -> void:
+	app._sign_out()
+	app.show_login(true)
+	check(app.fields.identity.text.is_empty() and app.fields.identity.placeholder_text.is_empty(), "student username starts blank")
+	check(app.fields.identity.accessibility_name == "Username" and not app.fields.identity.accessibility_description.is_empty(), "student username keeps its label and teacher-supplied username guidance")
+	app.fields.identity.text = "maya.santos"
+	app._show_help()
+	app._entry_back()
+	check(app.fields.identity.text == "maya.santos", "student sign-in keeps the username when returning from help")
+	app.show_login(false)
+	check(app.fields.identity.text.is_empty() and app.fields.identity.placeholder_text.is_empty(), "teacher sign-in starts with an empty labelled email")
+	app._start_teacher("signup")
+	for field in [app.fields.name, app.fields.email]:
+		check(field.text.is_empty() and field.placeholder_text.is_empty() and not field.accessibility_description.is_empty(), "signup identifies the field and the purpose beside it")
+	app.fields.name.text = "Guro Demo"
+	app.fields.email.text = "guro.demo@example.test"
+	await app._teacher_details_next()
+	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "teacher signup has a blank masked password with the minimum")
+	var wide := String.chr(128512).repeat(19)
+	app.fields.replacement.text = wide
+	app.fields.confirmation.text = wide
+	await app._teacher_password_next()
+	check("72 byte" in app.field_errors.replacement.text, "teacher password overflow explains the byte limit")
+	dismiss_notices()
+	app._entry_back()
+	check(app.fields.email.text == "guro.demo@example.test" and app.fields.name.text == "Guro Demo", "returning to signup details keeps the supplied name and email")
+	app.show_teacher_verify()
+	check(app.fields.verification.text.is_empty() and app.fields.verification.placeholder_text.is_empty() and "inbox" in app.fields.verification.accessibility_description, "signup code field starts blank with inbox guidance")
+	app._teacher_verify_recovery()
+	check(app.fields.email.text == "guro.demo@example.test" and not app.fields.email.accessibility_description.is_empty(), "recovery preserves the supplied email and its purpose")
+	app.show_teacher_verify()
+	check(app.fields.verification.text.is_empty() and "8-digit" in app.fields.verification.accessibility_name, "reset code has a visible format label")
+	app.show_teacher_password(true)
+	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "reset password uses the same blank field guidance")
+	app.show_password_change()
+	check(app.fields.current.secret and app.fields.current.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "student password setup keeps the new password hint and masks secrets")
+	app.fields.current.text = "Temporary!123456"
+	app.fields.replacement.text = wide
+	app.fields.confirmation.text = wide
+	await app._submit_password()
+	check("72 byte" in app.field_errors.replacement.text, "student password overflow explains the byte limit")
+	dismiss_notices()
+	app.show_class_code()
+	check(app.fields.code.text.is_empty() and app.fields.code.placeholder_text.is_empty() and "6 na letra o numero" in app.fields.code.accessibility_description, "class code starts blank with persistent format guidance")
+	app._sign_out()
 
 func entry_matrix() -> void:
 	for dimensions in [Vector2i(320,854), Vector2i(390,844), Vector2i(480,854), Vector2i(720,1280), Vector2i(320,500), Vector2i(1200,800)]:

@@ -1,5 +1,6 @@
 extends Control
 ## Signed-in feature controller. Backend remains the sole owner of credentials.
+const UiIcon := preload("res://scripts/UiIcon.gd")
 signal signed_out
 var teacher := false
 var tab := 0
@@ -8,6 +9,8 @@ var selected_class: Dictionary = {}
 var classes: Array = []
 var data: Dictionary = {}
 var _student_fresh_until := 0
+var _lesson_return := "lessons"
+var _game_return := "games"
 var lesson: Dictionary = {}
 var attempt: Dictionary = {}
 var report: Dictionary = {}
@@ -117,7 +120,6 @@ func _present_motion() -> void:
 	_motion_page = page
 	if not teacher and route == "home":
 		shell.header.clip_contents = true
-		Motion.effect(shell.header, "leaves")
 		var mascot := shell.header.find_child("MotionMascot", true, false) as Control
 		if mascot:
 			Motion.effect(mascot, "bob")
@@ -166,7 +168,8 @@ func _download_progress() -> void:
 		return
 	data = Backend.offline_store.view()
 	loading = false
-	render()
+	if route != "workspace_settings" and not (route == "profile" and student_ui.editing_avatar()):
+		render()
 
 func _notification_presented(spec: Dictionary) -> void:
 	if spec.owner.get_ref() == self and spec.kind == "confirmation":
@@ -183,7 +186,8 @@ func _process(_delta: float) -> void:
 	if offline_poll >= 30.0:
 		offline_poll = 0.0
 		var timed_play: bool = route == "activity_play" and activity_ui.activity.get("mode") == "time_attack" and activity_ui.record.get("kind") == "assessment" and activity_ui.record.get("state") == "active"
-		if not teacher and Backend.offline_enabled() and not busy and not dirty and pending.is_empty() and selected_choice < 0 and not timed_play:
+		var editing_account: bool = route in ["account_password", "workspace_settings"] or route == "profile" and (student_ui.editing_name() or student_ui.editing_avatar())
+		if not teacher and Backend.offline_enabled() and not busy and not dirty and pending.is_empty() and selected_choice < 0 and not timed_play and not editing_account:
 			refresh()
 
 func _notification(what: int) -> void:
@@ -194,7 +198,7 @@ func _notification(what: int) -> void:
 	if what == NOTIFICATION_APPLICATION_PAUSED and native_accounts:
 		native_accounts.credentials = []
 		if route in ["account_credentials", "account_password"]:
-			route = "classes" if teacher else "profile"
+			route = "classes" if teacher else "workspace_settings"
 			dirty = false
 			render()
 	if what == NOTIFICATION_APPLICATION_PAUSED and activity_ui and not read_aloud.awaiting_android_permission():
@@ -202,6 +206,8 @@ func _notification(what: int) -> void:
 
 func open(is_teacher: bool, initial_tab := 0) -> void:
 	_student_fresh_until = 0
+	_lesson_return = "lessons"
+	_game_return = "games"
 	_clear_teacher_cache()
 	clear_achievement_state()
 	teacher = is_teacher
@@ -226,6 +232,15 @@ func _layout() -> void:
 	if _pixel_home() or teacher:
 		shell.layout_home()
 		workspace_progress.refresh_layout()
+		if student_gameplay() and Presentation.uses_android_sizing():
+			var touch := maxf(48.0, ceilf(48 * Presentation.display_unit(shell)))
+			for control in target_buttons:
+				if is_instance_valid(control):
+					control.custom_minimum_size.y = touch
+					control.custom_minimum_size.x = maxf(control.custom_minimum_size.x, touch)
+			var answer_field := edit_fields.get("written_response") as Control
+			if is_instance_valid(answer_field):
+				answer_field.custom_minimum_size.y = touch
 		if teacher:
 			for target_control in get_tree().get_nodes_in_group("workspace_targets"):
 				if is_ancestor_of(target_control):
@@ -311,8 +326,20 @@ func style_option(option: OptionButton) -> void:
 func button(value: String, action: Callable, secondary := false, parent: Node = null) -> Button:
 	if _pixel_home() or teacher:
 		var target: Button = shell.home_button(value, action, not secondary)
-		if not teacher and large_text and secondary and route in ["question","activity_play"]:
-			target.add_theme_font_size_override("font_size",20)
+		if not teacher and (route in _tab_routes() or route == "workspace_settings"):
+			# Keep the authored held style and let BaseButton clear it on cancellation.
+			target.set_meta("student_tab_press", true)
+			target.add_theme_stylebox_override("hover_pressed", target.get_theme_stylebox("pressed"))
+		if student_game_detail():
+			target.custom_minimum_size.y = maxf(48, target.custom_minimum_size.y)
+			if not secondary:
+				preload("res://scripts/StudentEntryButton.gd").style(target, true, false, true)
+			if large_text:
+				target.add_theme_font_size_override("font_size", 20)
+		if not teacher and route == "progress":
+			target.custom_minimum_size.y = maxf(48, target.custom_minimum_size.y)
+			if large_text:
+				target.add_theme_font_size_override("font_size", 20)
 		target.disabled = busy
 		Presentation.busy_appearance(target, busy)
 		(parent if parent else body).add_child(target)
@@ -349,7 +376,7 @@ func button(value: String, action: Callable, secondary := false, parent: Node = 
 	target_buttons.append(control)
 	return control
 
-func card(title: String, description: String, action := Callable(), cta := "") -> void:
+func card(title: String, description: String, action := Callable(), cta := "", title_icon: Texture2D = null, cta_icon: Texture2D = null) -> Label:
 	if not teacher and Backend.offline_enabled():
 		for item in data.get("lessons", []):
 			if item.content.title == title:
@@ -362,15 +389,28 @@ func card(title: String, description: String, action := Callable(), cta := "") -
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation", 8 if teacher else 18)
 	panel.add_child(column)
-	column.add_child(text_label(title, 33, accent()))
+	var heading := text_label(title, 33, accent())
+	if title_icon:
+		var line := HBoxContainer.new()
+		line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		line.add_child(UiIcon.art(title_icon, 26))
+		heading.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		line.add_child(heading)
+		column.add_child(line)
+	else:
+		column.add_child(heading)
 	if not description.is_empty():
 		column.add_child(text_label(description, 25, MUTED))
 	if action.is_valid():
-		button(cta, action, false, column)
+		var target := button(cta, action, false, column)
+		if cta_icon:
+			UiIcon.button(target, cta_icon, 20, true)
 	body.add_child(panel)
+	return heading
 
-func result_card(title: String, description: String, kind := "neutral") -> void:
-	card(title, description)
+func result_card(title: String, description: String, kind := "neutral", icon: Texture2D = null) -> void:
+	var heading := card(title, description, Callable(), "", icon)
+	heading.add_theme_color_override("font_color", Presentation.ink(kind))
 	var panel := body.get_child(body.get_child_count()-1) as PanelContainer
 	panel.set_meta("result_kind", kind)
 	panel.add_theme_stylebox_override("panel", style(Presentation.fill(kind), Presentation.ink(kind)))
@@ -379,9 +419,15 @@ func result_card(title: String, description: String, kind := "neutral") -> void:
 		if child is Label:
 			child.add_theme_color_override("font_color", Presentation.ink(kind))
 
-func feedback_card(answer: Dictionary, description: String) -> void:
-	result_card(Presentation.feedback_title(answer), description, Presentation.feedback_kind(answer))
-	body.get_child(body.get_child_count()-1).name = "AnswerFeedback"
+func feedback_card(answer: Dictionary, description: String) -> Control:
+	var kind := Presentation.feedback_kind(answer)
+	var icon: Texture2D = {"correct": UiIcon.CHECK, "review": UiIcon.RETRY}.get(kind, UiIcon.UNSELECTED)
+	if answer.get("timeout", false):
+		icon = preload("res://assets/workspace/notification-icons/timeout.png")
+	result_card(Presentation.feedback_title(answer, false), description, kind, icon)
+	var feedback := body.get_child(-1) as Control
+	feedback.name = "AnswerFeedback"
+	return feedback
 
 func select_button(control: Button, selected: bool) -> void:
 	control.toggle_mode = true
@@ -393,12 +439,16 @@ func select_button(control: Button, selected: bool) -> void:
 			control.add_theme_stylebox_override(state, selected_style)
 
 func choice_card(control: Button, caption: String, selected: bool) -> void:
-	control.text = ("✓ " if selected else "○ ") + caption
+	control.text = caption
+	UiIcon.button(control, UiIcon.CHECK if selected else UiIcon.UNSELECTED)
 	control.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	control.custom_minimum_size.y = 48
 	control.toggle_mode = true
 	control.set_pressed_no_signal(selected)
 	control.accessibility_name = caption
+	if student_gameplay():
+		student_ui.game_tile(control, selected)
+		return
 	var fill := Color("eee4fa") if selected else Color("fffdf6")
 	var border := accent() if selected else Color("d9ccb5")
 	var normal: StyleBoxFlat = shell.home_box(fill, border, 13, 2, 14)
@@ -407,7 +457,7 @@ func choice_card(control: Button, caption: String, selected: bool) -> void:
 	control.add_theme_stylebox_override("hover", normal)
 	control.add_theme_stylebox_override("pressed", pressed)
 
-func activity_progress(completed: int, total: int) -> void:
+func activity_progress(completed: int, total: int, parent: Node = null) -> void:
 	var meter := ProgressBar.new()
 	meter.name = "ActivityProgress"
 	meter.min_value = 0
@@ -417,40 +467,12 @@ func activity_progress(completed: int, total: int) -> void:
 	meter.accessibility_name = "Naitalang sagot: %s sa %s" % [completed, total]
 	meter.custom_minimum_size.y = 14
 	if not teacher:
-		meter.custom_minimum_size.y = 5
-		meter.add_theme_stylebox_override("background",shell.home_box(Color("e9dfd2"),Color.TRANSPARENT,4,0,0))
-		meter.add_theme_stylebox_override("fill",shell.home_box(Color("8d6aaf"),Color.TRANSPARENT,4,0,0))
+		var game := student_gameplay()
+		meter.custom_minimum_size.y = 6 if game else 5
+		meter.add_theme_stylebox_override("background",shell.home_box(Color("e6d8f3") if game else Color("e9dfd2"),Color.TRANSPARENT,4,0,0))
+		meter.add_theme_stylebox_override("fill",shell.home_box(Color("7644c6") if game else Color("8d6aaf"),Color.TRANSPARENT,4,0,0))
 	meter.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	body.add_child(meter)
-
-func journey_card(title: String, description: String, action: Callable, cta: String) -> void:
-	if _teacher_home():
-		_teacher_mission(title, description, action, cta)
-		return
-	if _student_home():
-		_home_mission(title, description, action, cta)
-		return
-	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", style(PAPER if teacher else Color("f0e1fb"), Color("d5c69e") if teacher else Color("b996d5")))
-	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 20)
-	panel.add_child(column)
-	var banner := HBoxContainer.new()
-	banner.add_theme_constant_override("separation", 15)
-	var icon := TextureRect.new()
-	icon.texture = load("res://assets/workspace/teacher-nav-lessons-v1.webp" if teacher else "res://assets/workspace/nav-progress-v1.webp")
-	icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	icon.custom_minimum_size = Vector2(56,56)
-	banner.add_child(icon)
-	var kicker := text_label("ITULOY ANG INIHAHANDA" if teacher else "SUSUNOD MONG HAKBANG", 22, accent())
-	kicker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	banner.add_child(kicker)
-	column.add_child(banner)
-	column.add_child(text_label(title, 36, INK))
-	column.add_child(text_label(description, 25, MUTED))
-	button(cta + "  →", action, false, column)
-	body.add_child(panel)
+	(parent if parent else body).add_child(meter)
 
 func field(id: String, title: String, value := "", multiline := false, parent: Node = null, track_changes := true) -> Control:
 	var container := parent if parent else body
@@ -488,6 +510,15 @@ func field(id: String, title: String, value := "", multiline := false, parent: N
 	input.add_theme_color_override("font_color", Color("354237") if teacher else INK)
 	input.add_theme_stylebox_override("normal", style(Color("fffdf7"), Color("e1d5c1")))
 	input.add_theme_stylebox_override("focus", style(Color("fffdf7"), accent()))
+	if teacher and route in teacher_ui.ARALIN_FORM_ROUTES:
+		caption.add_theme_font_size_override("font_size", 16)
+		caption.add_theme_color_override("font_color", Color("443354"))
+		input.add_theme_stylebox_override("normal", shell.home_box(Color("fffef8"), Color("cbd3bf"), 12, 0, 12))
+		input.add_theme_stylebox_override("focus", shell.home_box(Color("fffef8"), Color("8d6136"), 12, 0, 12))
+		if input is LineEdit:
+			input.add_theme_color_override("font_placeholder_color", Color("66735d"))
+		if multiline:
+			input.custom_minimum_size.y = 100 if id.begins_with("page_") or id == "activity_passage" else 64
 	input.editable = not busy
 	Presentation.busy_appearance(input, busy)
 	container.add_child(input)
@@ -513,6 +544,10 @@ func _set_busy(value: bool) -> void:
 		for control in shell.header.find_children("*", "Button", true, false):
 			control.disabled = navigation_locked
 			Presentation.busy_appearance(control, navigation_locked)
+		if shell.full_screen_student and is_instance_valid(shell.compact_header):
+			for control in shell.compact_header.find_children("*", "Button", true, false):
+				control.disabled = navigation_locked
+				Presentation.busy_appearance(control, navigation_locked)
 		if is_instance_valid(shell.tabs):
 			for control in shell.tabs.get_children():
 				control.disabled = navigation_locked
@@ -551,7 +586,7 @@ func request(payload: Dictionary, accounts := false) -> Dictionary:
 	var current := generation
 	var class_id := str(payload.get("class_id", selected_class.get("id", "")))
 	var changes_classes: bool = payload.get("action", "") in ["create_class", "rename_class", "archive_class", "reactivate_class", "restore_class"]
-	var mutation: bool = teacher and payload.get("action", "") not in ["classes", "workspace", "report", "starter_library", "validate_roster", "roster_history", "roster_status", "operation_status"]
+	var mutation: bool = teacher and payload.get("action", "") not in ["classes", "workspace", "report", "validate_roster", "roster_history", "roster_status", "operation_status"]
 	if mutation:
 		teacher_data.invalidate(class_id, changes_classes)
 	var action: String = payload.get("action", "")
@@ -563,6 +598,7 @@ func request(payload: Dictionary, accounts := false) -> Dictionary:
 		"save_draft": "Sine-save ang draft.",
 		"publish": "Ibinabahagi ang aralin.",
 		"operation_status": "Sinusuri ang katayuan ng kahilingan.",
+		"update_student_avatar": "Sine-save ang avatar.",
 	}.get(action, "Pinoproseso ang iyong kahilingan.")
 	begin_request(message, action not in ["workspace", "classes", "report"])
 	var result: Dictionary = await Backend.account(payload) if accounts else await Backend.learning(payload)
@@ -593,6 +629,7 @@ func refresh() -> void:
 	if teacher:
 		await _refresh_teacher()
 		return
+	var resolving_voice: bool = route == "activity_play" and activity_ui.voice_write_pending()
 	var home_scroll: int = shell.scroll.scroll_vertical if _student_home() and is_instance_valid(shell) else 0
 	selected_class = Backend.classroom.duplicate(true)
 	if selected_class.is_empty():
@@ -629,6 +666,9 @@ func refresh() -> void:
 	else:
 		data = {}
 	loading = false
+	if resolving_voice and route == "activity_play" and not activity_ui.voice_write_pending() and activity_ui.voice_accepted():
+		await activity_ui.next_item()
+		return
 	render()
 	if _student_home() and not response.has("error"):
 		_restore_home_scroll(home_scroll)
@@ -643,12 +683,54 @@ func _restore_home_scroll(value: int) -> void:
 func _tab_routes() -> Array:
 	return ["home", "classes", "lessons", "reports", "profile"] if teacher else ["home", "lessons", "games", "progress", "profile"]
 
+func open_account_tab(destination: String, focus_tab := false) -> void:
+	if _navigation_locked() or route == destination:
+		return
+	guard(func():
+		route = destination
+		render()
+		if focus_tab:
+			var target := body.find_child("AccountSettingsTab" if destination == "workspace_settings" else "AccountProfileTab", true, false) as Button
+			if target:
+				Motion.transfer_focus.call_deferred(target))
+
+func _account_tabs() -> void:
+	var row := HBoxContainer.new()
+	row.name = "AccountTabs"
+	row.add_theme_constant_override("separation", 8)
+	body.add_child(row)
+	for destination in ["profile", "workspace_settings"]:
+		var settings: bool = destination == "workspace_settings"
+		var selected: bool = route == destination
+		var label_text := "Mga setting" if settings else "Profile"
+		var target := button(label_text, func():
+			var tab_button := row.get_node("AccountSettingsTab" if settings else "AccountProfileTab") as Button
+			tab_button.set_pressed_no_signal(selected)
+			open_account_tab(destination, true), true, row)
+		target.name = "AccountSettingsTab" if settings else "AccountProfileTab"
+		target.accessibility_name = label_text
+		target.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		target.custom_minimum_size.y = 48
+		target.toggle_mode = true
+		target.set_pressed_no_signal(selected)
+		if selected:
+			var fill := Color("e7efdc") if teacher else Color("efe5f8")
+			var active: StyleBoxFlat = shell.home_box(fill, accent(), 12, 0, 8)
+			for state in ["normal", "hover", "pressed", "hover_pressed"]:
+				target.add_theme_stylebox_override(state, active)
+
 func navigate(destination: int) -> void:
 	if _navigation_locked():
 		return
 	var routes := _tab_routes()
 	# A selected root is already open; detail routes still navigate normally.
 	if destination >= 0 and destination < routes.size() and route == routes[destination] and not (teacher and route == "reports" and report.has("lesson")):
+		return
+	if route == "workspace_settings" and destination in [-1, 4]:
+		open_account_tab("profile")
+		return
+	if not teacher and route == "account_password" and destination < 0:
+		open_account_tab("workspace_settings")
 		return
 	if route == "activity_editor":
 		activity_editor.collect()
@@ -659,6 +741,9 @@ func navigate(destination: int) -> void:
 		route = "games" if editor.get("published", false) and editor.content.get("kind", "lesson") == "game" else "editor"
 		render()
 		return
+	if _student_full_screen():
+		await guard(func(): await _navigate_student_detail(destination))
+		return
 	if route == "activity_play" and not activity_ui.preview and activity_ui.record.get("state") == "active":
 		await activity_ui.control("pause_activity")
 	if destination<0 and route == "preview":
@@ -667,7 +752,7 @@ func navigate(destination: int) -> void:
 		preview_return = ""
 		render()
 		return
-	if teacher and route == "reports" and destination < 0 and report.has("lesson"):
+	if teacher and route == "reports" and destination < 0 and _report_is_activity():
 		await _teacher_load_report(_teacher_report_payload({}))
 		return
 	if destination<0 and route == "report_detail":
@@ -689,8 +774,28 @@ func navigate(destination: int) -> void:
 			return
 	guard(func(): _navigate_now(destination))
 
+func _navigate_student_detail(destination: int) -> void:
+	if route == "activity_play" and activity_ui.record.get("state") == "active":
+		if not activity_ui.voice_write_pending():
+			await activity_ui.control("pause_activity")
+			if not is_inside_tree() or route != "activity_play" or not pending.is_empty() or activity_ui.record.get("state") == "active":
+				return
+	if destination >= 0:
+		await _navigate_now(destination)
+		return
+	var previous: String = {
+		"reader": "overview",
+		"overview": _lesson_return,
+		"activity_cards": "activity_result",
+	}.get(route, _game_return)
+	if previous in ["overview", "activity_result"]:
+		route = previous
+		render()
+	else:
+		await _navigate_now(_tab_routes().find(previous))
+
 func _navigate_now(destination: int) -> void:
-	var reuse_student_data := not teacher and destination >= 0 and route in _tab_routes() and not data.is_empty() and selected_class == Backend.classroom and error_message.is_empty() and Time.get_ticks_msec() < _student_fresh_until
+	var reuse_student_data := not teacher and destination >= 0 and (route in _tab_routes() or route == "workspace_settings") and not data.is_empty() and selected_class == Backend.classroom and error_message.is_empty() and Time.get_ticks_msec() < _student_fresh_until
 	native_accounts.credentials = []
 	preview_return = ""
 	var previous_class := selected_class.duplicate(true)
@@ -706,7 +811,7 @@ func _navigate_now(destination: int) -> void:
 	preview = false
 	selected_choice = -1
 	if destination < 0:
-		route = "lessons" if teacher else "overview"
+		route = "lessons" if teacher or route == "overview" else "overview"
 		if lesson.is_empty() or teacher:
 			tab = 2 if teacher else 1
 		else:
@@ -727,7 +832,7 @@ func guard(action: Callable) -> void:
 	if not native_accounts.credentials.is_empty():
 		popup("Tapos na ang pribadong handoff?", "Mawawala ang temporary password kapag umalis ka. Ibigay muna ito nang pribado sa mag-aaral.", action, "Tapos na ang handoff", "Manatili rito")
 	elif not native_accounts.operation.is_empty():
-		popup("May hindi pa kumpirmadong account request", "Ipagpatuloy muna ang parehong kahilingan.", native_accounts.save_profile if native_accounts.operation.action == "update_student_profile" else native_accounts.resume)
+		popup("May hindi pa kumpirmadong account request", "Ipagpatuloy muna ang parehong kahilingan.", native_accounts.retry_operation)
 	elif not lifecycle_pending.is_empty():
 		popup("May hindi pa kumpirmadong pagbabago", "Suriin muna ang katayuan ng klase bago umalis.", check_lifecycle)
 	elif not pending.is_empty():
@@ -738,10 +843,14 @@ func guard(action: Callable) -> void:
 			selected_choice = -1
 			action.call())
 	else:
-		action.call()
+		await action.call()
 
 func notify(message: String, kind := "information", heading := "", options := {}) -> void:
 	var title: String = heading if not heading.is_empty() else {"error":"Hindi makumpleto", "warning":"Paalala", "success":"Tagumpay"}.get(kind, "Paalala")
+	if kind == "answer_feedback" and student_gameplay():
+		options = options.duplicate()
+		options["student_game_feedback"] = true
+		options["large_text"] = large_text
 	Notifications.show_message(self, kind, title, message, options)
 
 func validation(errors: Dictionary) -> void:
@@ -802,15 +911,15 @@ func _render_content() -> void:
 		match route:
 			"home": tab = 0
 			"classes", "class_hub", "class_create", "class_settings", "roster", "student_account", "account_create", "account_review", "account_pending", "account_credentials", "account_history": tab = 1
-			"lessons", "games", "editor", "preview", "publish", "teacher_lesson", "publication_done", "starter_library", "activity_editor", "activity_ready", "activity_play", "activity_result", "activity_cards": tab = 2
+			"lessons", "games", "editor", "preview", "publish", "teacher_lesson", "publication_done", "activity_editor", "activity_ready", "activity_play", "activity_result", "activity_cards": tab = 2
 			"reports", "report_detail": tab = 3
-			"profile", "teacher_guide", "account_password": tab = 4
+			"profile", "workspace_settings", "teacher_guide", "account_password": tab = 4
 	else:
 		if route in ["reader","overview"]:
 			tab = 1
 		elif route in ["question","review","activity_ready","activity_play","activity_result","activity_cards"]:
 			tab = 2
-		elif route == "account_password":
+		elif route in ["profile", "workspace_settings", "account_password"]:
 			tab = 4
 	var audio_context := ""
 	if not teacher and not preview and not loading:
@@ -845,12 +954,12 @@ func _render_content() -> void:
 		add_child(bg)
 	edit_fields.clear()
 	target_buttons.clear()
-	var focus := route in ["editor", "preview", "reader", "question", "publish", "review", "overview", "report_detail", "activity_ready", "activity_play", "activity_result", "activity_cards", "activity_editor", "starter_library", "account_create", "account_review", "account_pending", "account_credentials", "account_history", "account_password", "class_hub", "roster", "student_account", "class_settings", "class_create", "teacher_lesson", "teacher_guide", "publication_done"]
+	var focus := route in ["editor", "preview", "reader", "question", "publish", "review", "overview", "report_detail", "activity_ready", "activity_play", "activity_result", "activity_cards", "activity_editor", "account_create", "account_review", "account_pending", "account_credentials", "account_history", "account_password", "class_hub", "roster", "student_account", "class_settings", "class_create", "teacher_lesson", "teacher_guide", "publication_done"]
 	var title := "Kumusta, " + str(Backend.profile.get("display_name", Backend.profile.get("first_name", "kaibigan"))) + "!"
 	if route != "home":
 		title = {"classes":"Ang iyong klase", "lessons":"Mga aralin", "games":"Laro", "progress":"Ang aking progreso", "reports":"Pag-unlad ng klase", "profile":"Ang aking account", "editor":"Ihanda ang aralin", "preview":"Silip ng mag-aaral", "publish":"Ibahagi sa klase", "reader":"Oras ng pagbasa", "question":"Pili-salita", "review":"Balikan ang mga sagot", "overview":"Ang iyong aralin", "report_detail":"Tala ng mag-aaral"}.get(route, "Laro’t Wika")
 	if teacher and route != "home":
-		title = {"classes":"Mga klase mo","class_hub":"Ang iyong klase","roster":"Mga mag-aaral","student_account":"Account ng mag-aaral","class_settings":"Pamahalaan ang klase","class_create":"Bagong klase","teacher_lesson":"Detalye ng aralin","teacher_guide":"Gabay sa guro","publication_done":"Naibahagi na!","profile":"Ang iyong account"}.get(route,title)
+		title = {"classes":"Mga klase ko","class_hub":"Ang iyong klase","roster":"Mga mag-aaral","student_account":"Account ng mag-aaral","class_settings":"Pamahalaan ang klase","class_create":"Bagong klase","teacher_lesson":"Detalye ng aralin","teacher_guide":"Gabay sa guro","publication_done":"Naibahagi na!","profile":"Ang iyong account"}.get(route,title)
 	if _teacher_home():
 		title = str(Backend.profile.get("display_name", "Guro"))
 	if route.begins_with("activity_"):
@@ -859,21 +968,24 @@ func _render_content() -> void:
 		title = "Ihanda ang laro"
 	elif route.begins_with("account_"):
 		title = {"account_create":"Bagong mag-aaral", "account_review":"Suriin ang account", "account_pending":"Katayuan ng account", "account_credentials":"Pribadong password", "account_history":"Mga account request", "account_password":"Palitan ang password"}.get(route, "Account")
-	elif route == "starter_library":
-		title = "Panimulang aralin"
 	if not teacher:
-		title = {"lessons":"Mga aralin mo","games":"Matuto sa paglalaro","progress":"Ang iyong progreso","profile":"Ako at ang aking pag-aaral","reader":"Tuklasin ang kuwento","review":"Mahusay ang pagsisikap!","activity_result":"Mahusay ang pagsisikap!"}.get(route,title)
+		title = {"lessons":"Mga aralin mo","games":"Matuto sa paglalaro","progress":"Ang iyong progreso","reader":"Tuklasin ang kuwento","review":"Resulta","activity_result":"Resulta"}.get(route,title)
 		if route in ["activity_ready", "activity_play", "activity_cards"]:
 			title = activity_ui.NAMES.get(activity_ui.activity.get("mode", ""), title)
 	var subtitle := "Gumabay sa pagkatuto." if teacher else ("Oras ng pagbasa" if route == "reader" else "Ang iyong paglalakbay")
+	var account_page := route in ["profile", "workspace_settings"]
+	if route == "workspace_settings":
+		title = "Mga setting"
+	var full_screen_student := _student_full_screen()
+	var compact_student := full_screen_student or (not teacher and (account_page or route in ["lessons", "overview", "games", "progress"]))
 	if reuse_student:
-		shell.update_student(title, subtitle, tab, focus, navigate, _student_home())
+		shell.update_student(title, subtitle, tab, focus, navigate, _student_home(), compact_student)
 	elif reuse_teacher:
 		shell.update_teacher(title, tab, focus, _teacher_home())
 	else:
 		shell = load("res://scripts/WorkspaceFrame.gd").new()
 		add_child(shell)
-		shell.build(teacher, title, subtitle, tab, focus, navigate, _student_home(), _teacher_home(), not teacher)
+		shell.build(teacher, title, subtitle, tab, focus, navigate, _student_home(), _teacher_home(), not teacher, compact_student)
 		# A Node2D keeps this overlay out of the shell's container layout while
 		# inheriting its safe area position and responsive scale.
 		var progress_layer := Node2D.new()
@@ -889,34 +1001,57 @@ func _render_content() -> void:
 		if teacher:
 			_build_teacher_toolbar()
 			shell.minimum_size_changed.connect(_layout, CONNECT_DEFERRED)
-	shell.configure_keyboard_header(title, navigate.bind(-1) if focus else Callable(), not (teacher and route == "account_credentials"))
+	var class_detail: bool = teacher and route in teacher_ui.DETAIL_ROUTES
+	var aralin_task: bool = teacher and (route in teacher_ui.ARALIN_TASK_ROUTES or (activity_ui.preview and route.begins_with("activity_")))
+	if class_detail and route == "class_hub":
+		title = str(selected_class.get("name", title))
+	shell.configure_keyboard_header(title, navigate.bind(-1) if focus else Callable(), not (teacher and route == "account_credentials"), full_screen_student)
+	if is_instance_valid(shell.compact_header):
+		shell.compact_header.gameplay = student_gameplay()
 	if teacher:
+		shell.teacher_classroom_page = route if route in ["classes", "class_create", "class_hub"] else ("detail" if class_detail or aralin_task or account_page or route in ["lessons", "teacher_lesson", "reports", "report_detail", "teacher_guide"] else "")
 		_teacher_view_key = _teacher_key()
 		_teacher_refresh_deferred = false
 		_teacher_restoring_scroll = true
 		_teacher_restore_scroll.call_deferred(_teacher_view_key)
-		_teacher_toolbar.visible = not loading and route not in ["account_credentials", "account_password", "account_pending"]
+		_teacher_toolbar.visible = not loading and (not aralin_task or route == "games") and not account_page and route not in ["account_credentials", "account_password", "account_pending", "report_detail", "teacher_guide"]
+		_configure_teacher_refresh_button()
 		_update_teacher_read_status()
 	_layout()
 	_update_workspace_progress()
 	_set_busy(busy)
 	body = shell.content
-	if not teacher:
-		if Backend.offline_enabled():
+	var game_sync_needed := false
+	if _student_home():
+		student_ui.home_welcome(title)
+	elif not teacher:
+		if route == "lessons":
+			student_ui.compact_heading("Mga aralin", "irah")
+		elif route == "games":
+			student_ui.compact_heading("Mga laro", "jeremia")
+		elif route == "progress":
+			student_ui.compact_heading("Ang aking progreso", "lein")
+		elif account_page:
+			student_ui.account_heading()
+		if Backend.offline_enabled() and not account_page and route != "progress":
 			var store = Backend.offline_store
-			label("Offline · Mga na-download na aralin lang" if store.offline else "Online · Awtomatikong dina-download ang mga aralin", 20, MUTED)
+			if route == "games":
+				student_ui.copy(body, "Offline · Mga na-download na laro lang" if store.offline else "Online · Awtomatikong dina-download ang mga laro", 18 if large_text else 15)
+			elif not student_game_detail():
+				label("Offline · Mga na-download na aralin lang" if store.offline else "Online · Awtomatikong dina-download ang mga aralin", 20, MUTED)
 			if store.pending_count() > 0:
 				label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.pending_count(), 20, MUTED)
 			for conflict in store.state.get("conflicts", []):
 				label(str(conflict), 20, MUTED)
 			if not store.download_error.is_empty() or not store.storage_error.is_empty():
 				label(store.storage_error if not store.storage_error.is_empty() else store.download_error, 20, MUTED)
-			button("Suriin ang download / Mag-sync muli", refresh, true)
-	if Backend.fixture_mode:
+			if student_game_detail():
+				game_sync_needed = store.offline or store.pending_count() > 0 or not store.download_error.is_empty() or not store.storage_error.is_empty()
+			else:
+				button("Suriin ang download / Mag-sync muli", refresh, true)
+	if Backend.fixture_mode and not _student_home() and not account_page and (teacher or route != "progress"):
 		label("LOCAL FIXTURE · FICTIONAL CONTENT", 18, accent())
 	if loading:
-		if not teacher and route in student_ui.CAST:
-			student_ui.masthead()
 		show_loading_status()
 		return
 	if not pending.is_empty():
@@ -925,21 +1060,37 @@ func _render_content() -> void:
 	if not lifecycle_pending.is_empty():
 		notify("Suriin ang katayuan ng parehong kahilingan bago magpatuloy.", "warning", "Hindi pa kumpirmado", {"cue":"pending", "required":true, "event":"lifecycle:" + str(lifecycle_pending.get("operation_id", "")), "action_text":"Suriin ang katayuan", "action":check_lifecycle, "cancel_text":"Mag-sign out", "cancel":sign_out})
 		return
-	if not error_message.is_empty():
-		button("Subukan muli", refresh, true)
+	if not error_message.is_empty() and not account_page and route != "account_password":
+		if _teacher_home() and data.is_empty():
+			var recovery := _teacher_mission(body, "Koneksyon", "home", "Hindi mabuksan ang workspace", error_message, _teacher_manual_refresh, "Subukan muli")
+			button("Mag-sign out", sign_out, true, recovery)
+			return
+		if _student_home() and (data.is_empty() or selected_class.is_empty()):
+			student_ui.home_panel("Hindi mabuksan ang Home", "Suriin ang koneksyon at subukan muli.", refresh, "Subukan muli")
+			button("Mag-sign out", sign_out, true)
+			return
+		if not _student_home():
+			UiIcon.button(button("Subukan muli", refresh, true), UiIcon.RETRY)
 		if data.is_empty():
 			button("Mag-sign out", sign_out, true)
 			return
 	if route.begins_with("account_"):
-		if teacher and not selected_class.is_empty():
+		if teacher and not class_detail and not selected_class.is_empty():
 			_teacher_class_badge()
 		if teacher and route == "account_credentials":
 			shell.tabs.get_parent().visible = false
 		native_accounts.render()
 		_set_busy(busy)
 		return
-	if route == "profile":
-		show_profile()
+	if account_page:
+		_account_tabs()
+		if route == "workspace_settings":
+			if teacher:
+				teacher_ui.workspace_settings()
+			else:
+				student_ui.workspace_settings()
+		else:
+			show_profile()
 		return
 	if selected_class.is_empty() and _teacher_home():
 		_teacher_onboarding()
@@ -954,18 +1105,22 @@ func _render_content() -> void:
 		_layout()
 		return
 	if selected_class.is_empty():
-		card("Gumawa muna ng klase" if teacher else "Hindi available ang klase", "Ihanda ang klase upang makapagbahagi ng aralin." if teacher else "Lumapit sa iyong guro para sa tulong.")
+		if _student_home():
+			student_ui.home_panel("Hindi available ang klase", "Lumapit sa iyong guro para sa tulong.")
+			return
+		if teacher and route in ["lessons", "reports"]:
+			teacher_ui.detail_card("Gumawa muna ng klase", "Ihanda ang klase upang makapagbahagi ng aralin.")
+		else:
+			card("Gumawa muna ng klase" if teacher else "Hindi available ang klase", "Ihanda ang klase upang makapagbahagi ng aralin." if teacher else "Lumapit sa iyong guro para sa tulong.")
 		if teacher:
 			class_form()
 		return
-	if teacher and route not in ["profile", "classes", "class_create", "teacher_guide"]:
+	if teacher and not class_detail and not aralin_task and route not in ["profile", "classes", "class_create", "teacher_guide", "lessons", "teacher_lesson", "reports", "report_detail"]:
 		_teacher_class_badge()
 	elif _teacher_home():
 		_teacher_class_badge()
-	elif not teacher and route in ["home","lessons","games","progress"]:
-		_home_class_badge()
-	elif route in ["home", "classes", "lessons", "games", "reports", "progress"]:
-		button(str(selected_class.get("name", "Klase")) + ("  ·  Palitan ↓" if teacher else ""), choose_class if teacher else func(): navigate(4), true)
+	elif not teacher and route in ["classes", "reports"]:
+		button(str(selected_class.get("name", "Klase")), func(): navigate(4), true)
 	match route:
 		"class_hub": teacher_ui.hub()
 		"roster": teacher_ui.roster()
@@ -978,8 +1133,16 @@ func _render_content() -> void:
 		"activity_result": activity_ui.results()
 		"activity_cards": activity_ui.cards()
 		"activity_editor": activity_editor.show_editor()
-		"starter_library": activity_editor.show_library()
-		"home": show_home()
+		"home":
+			show_home()
+			if not teacher:
+				show_student_home_status()
+				if body.has_node("HomeMission"):
+					student_ui.home_rewards()
+				if data.get("lessons", []).any(func(item): return item.content.get("kind", "lesson") != "game"):
+					lesson_trail()
+				if Backend.fixture_mode:
+					label("LOCAL FIXTURE · FICTIONAL CONTENT", 18, accent())
 		"classes": show_classes()
 		"lessons": show_lessons()
 		"games": show_teacher_games() if teacher else show_games()
@@ -992,6 +1155,8 @@ func _render_content() -> void:
 		"question": show_question()
 		"review": show_review()
 		"report_detail": show_report_detail()
+	if game_sync_needed:
+		button("Suriin ang download / Mag-sync muli", refresh, true)
 	if not teacher and route in ["overview", "question", "review", "progress", "activity_play", "activity_result"]:
 		show_achievement_notices()
 	_layout()
@@ -1021,51 +1186,43 @@ func attempt_for(id: String) -> Dictionary:
 	return {}
 
 func show_home() -> void:
-	if teacher and not selected_class.get("active", true):
-		card("Naka-archive ang klase", "Nananatili ang kasaysayan. Ibalik ang klase sa Klase upang magpatuloy sa pag-edit.")
-		button("Tingnan ang mga ulat", func(): navigate(3))
-		button("Pamahalaan ang klase", func(): navigate(1), true)
-		return
 	if teacher:
-		if data.get("students", []).is_empty():
-			journey_card("Ihanda ang mga student account", "Gumawa ng student account para simulan ang paglalakbay ng klase.", native_accounts.start, "Magdagdag ng mag-aaral")
-			_home_links()
-			return
-		for draft in data.get("drafts", []):
-			if not draft.published:
-				journey_card(draft.content.title, "May babasahin na. Suriin bago ibahagi sa klase.", func(): edit_draft(draft), "Ituloy ang aralin")
-				_home_links()
-				return
-		if not data.get("lessons", []).is_empty():
-			journey_card("Kumusta ang iyong klase?", "May naibahagi ka nang aralin. Tingnan ang naitalang pagbasa at pagtataya.", func(): navigate(3), "Tingnan ang pag-unlad")
-			_home_links()
-			return
-		journey_card("Ang susunod mong hakbang", "Maghanda ng babasahin at opsyonal na Pili-salita para sa iyong klase.", new_draft, "Gumawa ng aralin")
-		_home_links()
+		_show_teacher_home()
 		return
-	var lessons: Array = data.get("lessons", []).filter(func(item): return item.content.get("kind", "lesson") != "game")
+	var shared: Array = data.get("lessons", [])
+	var lessons := shared.filter(func(item): return item.content.get("kind", "lesson") != "game")
 	if lessons.is_empty():
-		if not data.get("lessons", []).is_empty():
-			journey_card("May laro para sa iyo!", "Tuklasin ang larong ibinahagi ng iyong guro.", func(): navigate(2), "Tingnan ang mga laro")
+		if shared.any(func(item): return not item.get("_unavailable", false)):
+			student_ui.mission("May laro para sa iyo!", "Tuklasin ang larong ibinahagi ng iyong guro.", func(): navigate(2), "Tingnan ang mga laro", "Misyon sa laro")
 			return
-		if not error_message.is_empty():
-			card("Hindi ma-update ang mga aralin","Subukan muli upang makuha ang pinakabagong tala ng klase.")
-			return
-		student_ui.empty_home()
+		if not shared.is_empty():
+			student_ui.home_panel("Kailangan pang i-download ang laro", "Kumonekta sa internet para makuha ang laro.", refresh, "Subukan muli")
+		elif not error_message.is_empty():
+			student_ui.home_panel("Hindi ma-update ang mga aralin", "Subukan muli para makuha ang pinakabagong aralin ng klase.", refresh, "Subukan muli")
+		else:
+			student_ui.empty_home()
 		return
+	var needs_download := false
+	var has_locked_reading := false
 	for item in lessons:
-		if reading_for(item.id).complete or not StudentProgression.locked_prerequisite(data, item.id).is_empty():
-			continue
 		var reading := reading_for(item.id)
-		journey_card(item.content.title, "Nasa pahina %s ka na sa %s. Balikan natin ang kuwento." % [int(reading.page)+1,item.content.pages.size()] if int(reading.page)>0 and not item.get("_unavailable", false) else "Tuklasin natin ang bagong kuwento.", func(): open_lesson(item, true), "Ituloy ang pagbasa" if int(reading.page)>0 else "Simulan ang pagbasa")
-		lesson_trail()
+		if item.get("_unavailable", false):
+			needs_download = true
+			continue
+		if reading.complete:
+			continue
+		if not StudentProgression.locked_prerequisite(data, item.id).is_empty():
+			has_locked_reading = true
+			continue
+		var resuming := int(reading.page) > 0
+		var detail := "Pahina %s sa %s" % [int(reading.page) + 1, item.content.pages.size()] if resuming else "Tara, basahin natin ang bagong kuwento!"
+		student_ui.mission(item.content.title, detail, func(): open_lesson(item, true), "Ituloy ang pagbasa" if resuming else "Simulan ang pagbasa", "Misyon sa pagbasa")
 		return
 	for item in lessons:
-		if not reading_for(item.id).complete:
+		if item.get("_unavailable", false) or not reading_for(item.id).complete or not StudentProgression.locked_prerequisite(data, item.id).is_empty():
 			continue
 		if not item.content.questions.is_empty() and not attempt_for(item.id).get("complete", false):
-			journey_card(item.content.title, "Natapos mo na ang pagbasa. Handa ka na sa Pili-salita!", func(): start_game(item), "Maglaro")
-			lesson_trail()
+			student_ui.mission(item.content.title, "Natapos mo na ang pagbasa. Tara, maglaro!", func(): start_game(item), "Maglaro ng Pili-salita", "Misyon sa laro")
 			return
 		for a in item.content.get("activities", []):
 			var done := false
@@ -1073,20 +1230,36 @@ func show_home() -> void:
 				if recorded.lesson_id == item.id and recorded.activity_id == a.id and recorded.complete:
 					done = true
 			if not done:
-				journey_card(item.content.title, "Natapos ang pagbasa. Tuklasin ang " + str(activity_ui.NAMES[a.mode]) + ".", func(): activity_ui.open(item,a), "Maglaro")
-				lesson_trail()
+				student_ui.mission(item.content.title, "Natapos mo na ang pagbasa. Tara, maglaro!", func(): activity_ui.open(item,a), "Maglaro ng " + str(activity_ui.NAMES[a.mode]), "Misyon sa laro")
 				return
-	journey_card("Mahusay ang iyong pagsisikap!", "Naitala na ang iyong mga gawain. Maaari mong balikan ang mga aralin.", func(): navigate(3), "Tingnan ang progreso")
-	lesson_trail()
-
-func _home_links() -> void:
-	if _teacher_home():
-		_teacher_links()
+	if needs_download:
+		student_ui.home_panel("Kailangan pang i-download ang aralin", "Kumonekta sa internet para makuha ang aralin.", refresh, "Subukan muli")
 		return
-	label("Sa klase mo", 32, accent())
-	card("Mga mag-aaral", "%s account sa klase" % data.get("students", []).size(), func(): navigate(1), "Tingnan ang klase")
-	button("Mga aralin  →", func(): navigate(2), true)
-	button("Pag-unlad ng klase  →", func(): navigate(3), true)
+	if has_locked_reading:
+		student_ui.mission("May araling naka-lock", "Tingnan kung aling aralin ang kailangan mong tapusin muna.", func(): navigate(1), "Tingnan ang mga aralin", "Landas ng mga aralin")
+		return
+	student_ui.mission("Mahusay ang iyong pagsisikap!", "Naitala na ang iyong mga gawain. Maaari mong balikan ang mga aralin.", func(): navigate(3), "Tingnan ang progreso", "Natapos ang mga misyon")
+
+func show_student_home_status() -> void:
+	var has_retry := body.has_node("HomeStatus")
+	if not error_message.is_empty() and not has_retry:
+		label("Hindi ma-update ang mga aralin. Ipinapakita ang huling nakuha.", 20, MUTED)
+		var retry := button("Subukan muli", refresh, true)
+		UiIcon.button(retry, UiIcon.RETRY)
+		retry.custom_minimum_size.y = 48
+	if not Backend.offline_enabled():
+		return
+	var store = Backend.offline_store
+	if store.offline:
+		label("Offline · Mga na-download na aralin lang", 20, MUTED)
+	if store.pending_count() > 0:
+		label("%s kahilingan ang naka-save sa device at naghihintay ng sync." % store.pending_count(), 20, MUTED)
+	for conflict in store.state.get("conflicts", []):
+		label(str(conflict), 20, MUTED)
+	if not store.download_error.is_empty() or not store.storage_error.is_empty():
+		label(store.storage_error if not store.storage_error.is_empty() else store.download_error, 20, MUTED)
+	if not has_retry and error_message.is_empty():
+		button("Suriin ang download / Mag-sync muli", refresh, true).custom_minimum_size.y = 48
 
 func lesson_trail() -> void:
 	if _student_home():
@@ -1098,17 +1271,11 @@ func lesson_trail() -> void:
 		if item.content.get("kind", "lesson") == "game":
 			continue
 		var reading := reading_for(item.id)
-		var detail := ("✓ Natapos ang pagbasa" if reading.complete else "May babasahin") + " · %s pahina" % item.content.pages.size()
+		var detail := ("Natapos ang pagbasa" if reading.complete else "May babasahin") + " · %s pahina" % item.content.pages.size()
 		if Backend.offline_enabled():
 			detail = (detail + "\n" + Backend.offline_store.status(item.id)).strip_edges()
-		card("%02d · %s" % [index,item.content.title], detail, func(): open_lesson(item), "Tingnan ang aralin  →")
+		card("%02d · %s" % [index,item.content.title], detail, func(): open_lesson(item), "Tingnan ang aralin", null, UiIcon.FORWARD)
 		index += 1
-
-func _home_class_badge() -> void:
-	student_ui.class_badge()
-
-func _home_mission(title: String, description: String, action: Callable, cta: String) -> void:
-	student_ui.mission(title,description,action,cta)
 
 func _home_trail() -> void:
 	student_ui.lesson_list()
@@ -1118,6 +1285,14 @@ func choose_class() -> void:
 		teacher_ui.open_route("classes")
 
 func class_form() -> void:
+	if route in ["class_create", "lessons"] and teacher:
+		body.add_child(shell.home_text("Ikaw ang mamamahala sa mga account at aralin ng klaseng ito.", 16, Color("625842")))
+		field("class_name", "Pangalan ng bagong klase")
+		var caption: Label = edit_fields.class_name.get_meta("keyboard_label")
+		caption.add_theme_font_size_override("font_size", 16)
+		caption.add_theme_color_override("font_color", Color("443354"))
+		_style_teacher_home_primary(button("Gumawa ng klase", create_class))
+		return
 	label("Ikaw ang mamamahala sa mga account at aralin ng klaseng ito.", 25, MUTED)
 	field("class_name", "Pangalan ng bagong klase")
 	button("Gumawa ng klase", create_class)
@@ -1179,30 +1354,33 @@ func check_lifecycle() -> void:
 
 func activity_summary(recorded: Dictionary) -> String:
 	var title: String = activity_ui.NAMES.get(recorded.mode, recorded.mode)
+	return title + " · " + _activity_result_text(recorded)
+
+func _activity_result_text(recorded: Dictionary) -> String:
 	if recorded.get("pending_sync", false):
-		return title + " · Naka-save sa device, naghihintay ng sync"
+		return "Naka-save sa device, naghihintay ng sync"
 	if not recorded.complete:
-		return title + " · hindi pa natapos"
+		return "hindi pa natapos"
 	if recorded.kind == "practice":
-		return title + " · natapos na ang pagsasanay, walang marka"
-	return title + " · " + Presentation.score_text(int(recorded.get("score", 0)), activity_points_possible(recorded)) + ", unang pagtataya"
+		return "natapos na ang pagsasanay, walang marka"
+	if recorded.get("score") == null:
+		return "wala pang marka"
+	return Presentation.score_text(int(recorded.score), activity_points_possible(recorded)) + ", unang pagtataya"
 
 func activity_points_possible(recorded: Dictionary) -> int:
 	return StudentProgression.points_possible(recorded)
 
 func show_lessons() -> void:
 	if not teacher:
-		student_ui.lesson_list()
+		student_ui.aralin_list()
 		return
 	teacher_ui.lessons()
 
-func new_draft(template: Dictionary = {}) -> void:
+func new_draft() -> void:
 	publish_approved = false
 	preview_return = ""
 	editor = {"id":_uuid(),"version":0,"published":false,"content":{"title":"","description":"","pages":[{"text":""}],"glossary":[],"questions":[]}}
-	if not template.is_empty():
-		editor.content = template.duplicate(true)
-	dirty = not template.is_empty()
+	dirty = false
 	route = "editor"
 	render()
 
@@ -1229,7 +1407,7 @@ func show_editor() -> void:
 		_add_topic_field()
 		field("description", "Maikling paglalarawan", str(editor.content.description), true)
 		activity_editor.overview()
-		button("I-save ang draft", save_draft)
+		teacher_ui.detail_action("I-save ang draft", save_draft)
 		button("Suriin bago ibahagi", func():
 			collect_editor()
 			await save_draft(true), true)
@@ -1237,7 +1415,7 @@ func show_editor() -> void:
 	field("title", "Pamagat", str(editor.content.title))
 	_add_topic_field()
 	field("description", "Maikling paglalarawan", str(editor.content.description), true)
-	label("Mga pahina ng babasahin", 31, accent())
+	aralin_section("Mga pahina ng babasahin")
 	for i in range(editor.content.pages.size()):
 		field("page_"+str(i), "Pahina " + str(i+1), str(editor.content.pages[i].text), true)
 		if editor.content.pages.size()>1:
@@ -1252,7 +1430,7 @@ func show_editor() -> void:
 			editor.content.pages.append({"text":""})
 			dirty = true
 			render(), true)
-	label("Talasalitaan · opsyonal", 31, accent())
+	aralin_section("Talasalitaan · opsyonal")
 	for i in range(editor.content.glossary.size()):
 		field("word_"+str(i), "Salita " + str(i+1), str(editor.content.glossary[i].word))
 		field("meaning_"+str(i), "Kahulugan", str(editor.content.glossary[i].meaning), true)
@@ -1268,17 +1446,19 @@ func show_editor() -> void:
 			dirty = true
 			render(), true)
 	activity_editor.overview()
-	label("Pili-salita · opsyonal", 31, accent())
-	label("Walang tanong? Maaaring ibahagi bilang babasahin lamang.", 23, MUTED)
+	aralin_section("Pili-salita · opsyonal")
+	teacher_ui.detail_note("Maaaring ibahagi bilang babasahin lamang.")
 	for i in range(editor.content.questions.size()):
 		var q: Dictionary = editor.content.questions[i]
 		field("prompt_"+str(i), "Tanong " + str(i+1), str(q.prompt), true)
 		for j in range(3):
 			field("choice_%s_%s" % [i,j], "Pagpipilian " + str(j+1), str(q.choices[j]))
-		label("Tamang sagot", 24)
+		body.add_child(shell.home_text("Tamang sagot", 16, Color("443354")))
 		var correct := OptionButton.new()
-		correct.custom_minimum_size.y = 94
+		correct.custom_minimum_size.y = 48
+		correct.accessibility_name = "Tamang sagot sa tanong " + str(i+1)
 		correct.add_to_group("workspace_targets")
+		style_option(correct)
 		for j in range(3):
 			correct.add_item("Pagpipilian " + str(j+1))
 		correct.selected = int(q.correct)
@@ -1300,7 +1480,8 @@ func show_editor() -> void:
 			editor.content.questions.append({"prompt":"","choices":["","",""],"correct":0,"explanation":""})
 			dirty = true
 			render(), true)
-	button("I-save ang draft", save_draft)
+	_teacher_home_divider(body)
+	teacher_ui.detail_action("I-save ang draft", save_draft)
 	button("Silipin bilang mag-aaral", func():
 		collect_editor()
 		lesson = {"id":editor.id,"content":editor.content.duplicate(true)}
@@ -1311,6 +1492,10 @@ func show_editor() -> void:
 	button("Suriin bago ibahagi", func():
 		collect_editor()
 		await save_draft(true), true)
+
+func aralin_section(title: String) -> void:
+	_teacher_home_divider(body)
+	body.add_child(shell.home_text(title, 20, Color("443354"), 600))
 
 func _add_topic_field() -> void:
 	var input: LineEdit = field("topic", "Paksa (opsyonal)", str(editor.content.get("topic", "")))
@@ -1350,10 +1535,26 @@ func save_draft(review_after := false) -> void:
 	notify("Naka-save na ang draft.", "success")
 
 func show_publish() -> void:
-	card(editor.content.title, "Klase: " + selected_class.name + "\n%s pahina · %s tanong" % [editor.content.pages.size(),editor.content.questions.size()])
-	for a in editor.content.get("activities", []):
-		label(str(activity_ui.NAMES[a.mode]) + " · %s gawain" % a.items.size(), 25)
-	label("Makikita na ito ng mga mag-aaral pagkatapos ibahagi. Hindi na mababago ang nailathalang bersiyon.", 26, MUTED)
+	var standalone: bool = editor.content.get("kind", "lesson") == "game"
+	var summary: String = "Klase: " + selected_class.name
+	if not standalone:
+		summary += "\n%s pahina · %s tanong" % [editor.content.pages.size(),editor.content.questions.size()]
+	teacher_ui.detail_card(editor.content.title, summary)
+	var activities: Array = editor.content.get("activities", [])
+	if not activities.is_empty():
+		var disclosure := button("Mga laro (%s)" % activities.size(), func(): pass, true)
+		UiIcon.button(disclosure, UiIcon.DOWN, 20, true)
+		disclosure.toggle_mode = true
+		var activity_list := VBoxContainer.new()
+		activity_list.hide()
+		body.add_child(activity_list)
+		for activity in activities:
+			teacher_ui.detail_note(str(activity_ui.NAMES[activity.mode]) + " · %s gawain" % activity.items.size(), activity_list)
+		disclosure.toggled.connect(func(expanded):
+			activity_list.visible = expanded
+			disclosure.text = "Itago ang mga laro" if expanded else "Mga laro (%s)" % activities.size()
+			disclosure.icon = UiIcon.UP if expanded else UiIcon.DOWN)
+	teacher_ui.detail_note("Makikita na ito ng mga mag-aaral pagkatapos ibahagi. Hindi na mababago ang nailathalang bersiyon.")
 	var approval := CheckBox.new()
 	approval.name = "PublicationApproval"
 	approval.text = "Nasuri ko ang nilalaman at tama ang napiling klase."
@@ -1367,7 +1568,8 @@ func show_publish() -> void:
 		approval.add_theme_color_override(font_state, Color("354237"))
 	body.add_child(approval)
 	edit_fields["publication_approval"] = approval
-	var publish_button := button("Oo, ibahagi sa " + selected_class.name, publish_lesson)
+	var publish_button: Button = teacher_ui.detail_action("Oo, ibahagi sa klase", publish_lesson)
+	publish_button.accessibility_name = "Ibahagi sa " + selected_class.name
 	publish_button.name = "ConfirmPublication"
 	publish_button.disabled = busy or not publish_approved
 	approval.toggled.connect(func(value):
@@ -1408,7 +1610,7 @@ func write(payload: Dictionary) -> Dictionary:
 		else:
 			pending = {}
 		return response
-	if not response.get("pending_sync", false):
+	if not response.get("pending_sync", false) and not response.get("voice_pending", false) and not response.get("voice_retry", false):
 		_queue_motion(payload, response)
 		_confirm_audio(payload, response)
 		accept_achievements(response)
@@ -1438,12 +1640,17 @@ func check_pending() -> void:
 	else:
 		response = response.result
 	var action: String = pending.action
-	_queue_motion(pending, response)
-	_confirm_audio(pending, response)
-	accept_achievements(response)
+	var voice: bool = pending.get("input_method") == "voice"
+	if not response.get("voice_retry", false):
+		_queue_motion(pending, response)
+		_confirm_audio(pending, response)
+		accept_achievements(response)
 	if not teacher:
 		StudentProgression.merge_confirmed_records(data, response)
 	pending = {}
+	if voice:
+		await activity_ui.accept_voice(response)
+		return
 	if action == "save_draft":
 		editor = response.draft
 		dirty = false
@@ -1459,10 +1666,6 @@ func check_pending() -> void:
 	elif action in ["start_activity", "submit_activity", "advance_activity", "pause_activity", "resume_activity"]:
 		activity_ui.accept(response)
 		route = "activity_play"
-	elif action == "copy_starter":
-		editor = response.draft
-		dirty = false
-		route = "editor"
 	elif action == "reading":
 		page = int(response.reading.page)
 		route = "overview" if response.reading.complete else "reader"
@@ -1472,17 +1675,24 @@ func open_lesson(item: Dictionary, resume := false) -> void:
 	if not allow_lesson(item):
 		return
 	if item.get("_unavailable", false):
-		notify("Kumonekta sa internet para ma-download ang aralin.", "information", "Hindi pa available offline", {"cue":"connection", "action_text":"Subukan muli", "action":refresh})
+		show_missing_download()
 		return
 	if item.content.get("kind", "lesson") == "game":
 		activity_ui.open(item, item.content.activities[0])
 		return
+	if not teacher and route in _tab_routes():
+		_lesson_return = route
 	lesson = item
 	preview = false
 	attempt = attempt_for(item.id)
 	page = clampi(int(reading_for(item.id).page), 0, item.content.pages.size()-1)
 	route = "reader" if resume else "overview"
 	render()
+
+func show_missing_download() -> void:
+	var heading := "Kailangan pang i-download" if route == "lessons" else "Hindi pa available offline"
+	var subject := "laro" if route == "games" else "aralin"
+	notify("Kumonekta sa internet para ma-download ang %s." % subject, "information", heading, {"cue":"connection", "action_text":"Subukan muli", "action":refresh})
 
 func show_overview() -> void:
 	if lesson.is_empty():
@@ -1507,6 +1717,10 @@ func show_overview() -> void:
 
 func show_reader() -> void:
 	if lesson.is_empty() or lesson.content.pages.is_empty():
+		if teacher and preview:
+			teacher_ui.detail_card("Wala pang pahina", "Magdagdag muna ng pahina sa draft.")
+			teacher_ui.detail_action("Bumalik sa draft", navigate.bind(-1))
+			return
 		label("Magdagdag muna ng pahina sa draft.")
 		button("Bumalik sa draft", func():
 			route = "editor"
@@ -1516,9 +1730,14 @@ func show_reader() -> void:
 	if not teacher and not preview:
 		student_ui.reader()
 		return
-	label(lesson.content.title, 34, accent())
-	label("Pahina %s sa %s" % [page+1,lesson.content.pages.size()], 24, MUTED)
-	if preview:
+	var page_text := "Pahina %s sa %s" % [page+1,lesson.content.pages.size()]
+	if teacher and preview:
+		teacher_ui.detail_card(str(lesson.content.title), page_text)
+		teacher_ui.detail_note("Silip lamang · Walang itatalang pagbasa o puntos.")
+	else:
+		label(lesson.content.title, 34, accent())
+		label(page_text, 24, MUTED)
+	if preview and not teacher:
 		label("SILIP LAMANG · Walang itatalang pagbasa o puntos.", 22, accent())
 	button("Karaniwang teksto" if large_text else "Mas malaking teksto", func():
 		large_text = not large_text
@@ -1533,12 +1752,18 @@ func show_reader() -> void:
 		button(word.word + " · kahulugan", func():
 			notify(word.meaning, "information", word.word), true).set_meta("audio_cue", "word-reveal")
 	if page>0:
-		button("← Nakaraang pahina", func(): turn_page(page-1), true).set_meta("audio_silent", true)
+		var previous := button("Nakaraang pahina", func(): turn_page(page-1), true)
+		UiIcon.button(previous, UiIcon.BACK)
+		previous.set_meta("audio_silent", true)
 	if page<lesson.content.pages.size()-1:
-		button("Susunod na pahina  →", func(): turn_page(page+1)).set_meta("audio_silent", true)
+		var next := button("Susunod na pahina", func(): turn_page(page+1))
+		UiIcon.button(next, UiIcon.FORWARD, 20, true)
+		next.set_meta("audio_silent", true)
 	elif not preview:
 		button("Tapos ko nang basahin", complete_reading)
-	if preview:
+	if preview and teacher:
+		button("Bumalik sa mga aralin" if editor.get("published", false) and preview_return.is_empty() else ("Bumalik sa detalye ng aralin" if preview_return == "teacher_lesson" else "Bumalik sa draft"), navigate.bind(-1), true)
+	elif preview:
 		button("Bumalik sa mga aralin" if editor.get("published", false) else "Bumalik sa draft", func():
 			preview = false
 			route = "lessons" if editor.get("published", false) else "editor"
@@ -1600,6 +1825,7 @@ func show_games() -> void:
 func start_game(item: Dictionary) -> void:
 	if busy or not allow_lesson(item):
 		return
+	remember_student_game_entry()
 	lesson = item
 	var response := await write({"action":"start_attempt","lesson_id":item.id})
 	if response.has("error"):
@@ -1620,15 +1846,18 @@ func _narration_context() -> String:
 		"question": return "question:%s:%s" % [id, question_index]
 	return ""
 
-func narration_control(caption: String, passage: String) -> void:
+func narration_control(caption: String, passage: String, parent: VBoxContainer = null) -> void:
 	if _narration_context().is_empty() or passage.strip_edges().is_empty():
 		return
-	var control := button(caption, func(): Narration.toggle(passage), true)
+	var control := button(caption, func(): Narration.toggle(passage), true, parent)
 	control.name = "NarrationToggle"
 	control.set_meta("audio_silent", true)
-	var status := text_label("", 22, MUTED)
+	var status: Label = shell.home_text("", 17 if large_text else 15, MUTED) if parent else text_label("", 22, MUTED)
 	status.name = "NarrationStatus"
-	body.add_child(status)
+	if parent:
+		control.custom_minimum_size.y = 48
+		control.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	(parent if parent else body).add_child(status)
 	var update := func():
 		if not control.is_inside_tree():
 			return
@@ -1640,14 +1869,33 @@ func narration_control(caption: String, passage: String) -> void:
 	control.tree_exiting.connect(func(): Narration.changed.disconnect(update), CONNECT_ONE_SHOT)
 	update.call()
 
+func student_game_detail() -> bool:
+	return not teacher and not activity_ui.preview and route in ["activity_ready", "activity_play", "activity_result", "activity_cards", "question", "review"]
+
+func student_gameplay() -> bool:
+	return student_game_detail() and route != "activity_ready"
+
+func _student_full_screen() -> bool:
+	return not teacher and not preview and (route in ["overview", "reader"] or student_game_detail())
+
+func remember_student_game_entry() -> void:
+	if not teacher and (route == "overview" or route in _tab_routes()):
+		_game_return = route
+
 func show_question() -> void:
 	var q: Dictionary = lesson.content.questions[question_index]
 	var committed: bool = question_index < attempt.get("answers", []).size()
-	label(lesson.content.title, 30, accent())
-	label("Tanong %s sa %s · %s nasagutan" % [question_index+1,lesson.content.questions.size(),attempt.get("answers", []).size()], 23, MUTED)
-	activity_progress(attempt.get("answers", []).size(), lesson.content.questions.size())
 	const INSTRUCTIONS := "Piliin ang sagot, saka pindutin ang “Sagot ko na.”"
-	card(q.prompt, INSTRUCTIONS)
+	if student_game_detail():
+		var position := "Tanong %s sa %s · Pagtataya" % [question_index + 1, lesson.content.questions.size()]
+		student_ui.game_round(str(lesson.content.title), position, attempt.get("answers", []).size(), lesson.content.questions.size())
+		student_ui.game_prompt(q.prompt, INSTRUCTIONS)
+	else:
+		var progress := "Tanong %s sa %s · %s nasagutan" % [question_index+1,lesson.content.questions.size(),attempt.get("answers", []).size()]
+		label(lesson.content.title, 30, accent())
+		label(progress, 23, MUTED)
+		activity_progress(attempt.get("answers", []).size(), lesson.content.questions.size())
+		card(q.prompt, INSTRUCTIONS)
 	if not teacher:
 		narration_control("Pakinggan ang panuto", INSTRUCTIONS)
 	var cards: Array[Button] = []
@@ -1655,7 +1903,8 @@ func show_question() -> void:
 		var prefix := ""
 		if committed:
 			var feedback: Dictionary = attempt.answers[question_index]
-			prefix = ("Pinili mo · " if i == int(feedback.choice) else "") if feedback.get("pending_sync", false) else ("✓ " if i == int(feedback.correct_choice) else ("Pinili mo · " if i == int(feedback.choice) else ""))
+			if i == int(feedback.choice) and (feedback.get("pending_sync", false) or i != int(feedback.correct_choice)):
+				prefix = "Pinili mo · "
 		var answer_button := button(prefix + str(q.choices[i]), func():
 			selected_choice = i
 			for n in range(cards.size()):
@@ -1671,6 +1920,9 @@ func show_question() -> void:
 			var correct: bool = not feedback.get("pending_sync", false) and i == int(feedback.get("correct_choice", -1))
 			var wrong: bool = not feedback.get("pending_sync", false) and not correct and i == int(feedback.choice)
 			var kind := "correct" if correct else ("review" if wrong else "neutral")
+			if correct:
+				UiIcon.button(answer_button, UiIcon.CHECK)
+				answer_button.accessibility_name = "Tamang sagot: " + answer_button.text
 			var fill := Presentation.fill(kind)
 			var border := Presentation.ink(kind)
 			answer_button.add_theme_stylebox_override("disabled", style(fill,border))
@@ -1685,9 +1937,24 @@ func show_question() -> void:
 			route = "review" if attempt.complete else "question"
 			render()
 		if feedback.get("pending_sync", false):
-			label(preload("res://scripts/OfflineLearning.gd").WAITING, 25, MUTED)
+			if student_gameplay():
+				student_ui.game_saved_panel()
+			else:
+				label(preload("res://scripts/OfflineLearning.gd").WAITING, 25, MUTED)
 		else:
-			notify(str(feedback.explanation), "answer_feedback", Presentation.feedback_title(feedback, false), {"feedback_kind":Presentation.feedback_kind(feedback), "timeout":feedback.get("timeout", false), "event":"answer:" + str(attempt.id) + ":" + str(question_index), "once":true, "required":true, "action_text":"Tingnan ang resulta" if attempt.complete else "Susunod na tanong", "action":advance})
+			var message := str(feedback.explanation)
+			if student_gameplay():
+				var lines: Array[String] = [str(q.prompt)]
+				var chosen := int(feedback.get("choice", -1))
+				if chosen >= 0 and chosen < q.choices.size():
+					lines.append("Ipinasa mo: " + str(q.choices[chosen]))
+				if not message.is_empty():
+					lines.append(message)
+				var correct := int(feedback.get("correct_choice", -1))
+				if correct >= 0 and correct < q.choices.size():
+					lines.append("Tamang sagot: " + str(q.choices[correct]))
+				message = "\n\n".join(lines)
+			notify(message, "answer_feedback", Presentation.feedback_title(feedback, false), {"feedback_kind":Presentation.feedback_kind(feedback), "timeout":feedback.get("timeout", false), "event":"answer:" + str(attempt.id) + ":" + str(question_index), "once":true, "required":true, "action_text":"Tingnan ang resulta" if attempt.complete else "Susunod na tanong", "action":advance})
 		button("Tingnan ang resulta" if attempt.complete else "Susunod na tanong", advance)
 	else:
 		var submit := button("Sagot ko na", submit_answer)
@@ -1711,7 +1978,11 @@ func submit_answer() -> void:
 
 func show_review() -> void:
 	if attempt.get("pending_sync", false):
-		card("Naka-save sa device", preload("res://scripts/OfflineLearning.gd").WAITING)
+		if student_game_detail():
+			student_ui.game_heading(str(lesson.content.title))
+			student_ui.game_saved_panel()
+		else:
+			card("Naka-save sa device", preload("res://scripts/OfflineLearning.gd").WAITING)
 		button("Tingnan ang progreso", func(): navigate(3))
 		return
 	if not teacher:
@@ -1766,6 +2037,7 @@ func show_achievements() -> void:
 			var threshold := int(definition.threshold)
 			var panel := PanelContainer.new()
 			panel.name = "Badge_" + str(definition.id)
+			panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			panel.add_theme_stylebox_override("panel", style(PAPER if award.is_empty() else Color("fff0cf"), Color("d8c7df") if award.is_empty() else Color("c8a65e")))
 			var column := VBoxContainer.new()
 			panel.add_child(column)
@@ -1846,186 +2118,268 @@ func show_loading_status() -> void:
 		"home": "Inihahanda ang iyong Home.",
 		"classes": "Kinukuha ang mga klase.",
 		"lessons": "Binubuksan ang mga aralin.",
+		"games": "Binubuksan ang mga laro.",
 		"reports": "Kinukuha ang ulat.",
-		"starter_library": "Binubuksan ang mga panimulang aralin.",
 	}.get(route, "Kinukuha ang iyong mga tala.")
 	var panel := Progress.status_panel(message, accent())
 	panel.name = "WorkspaceLoading"
 	body.add_child(panel)
 
+func _report_is_activity() -> bool:
+	return report.has("lesson") or _teacher_report_request.has("lesson_id")
+
+func _report_activity_title() -> String:
+	if report.has("lesson"):
+		return str(report.lesson.content.title)
+	var id := str(_teacher_report_request.get("lesson_id", ""))
+	for item in data.get("lessons", []):
+		if str(item.id) == id:
+			return str(item.content.title)
+	return "Ulat ng aralin o laro"
+
+func _report_student_name(item: Dictionary) -> String:
+	return ("%s %s" % [item.get("first_name", ""), item.get("last_name", "")]).strip_edges()
+
+func _report_heading(title: String, parent: Control = null) -> void:
+	(parent if parent else body).add_child(shell.home_text(title, 19, Color("443354"), 600))
+
 func show_reports() -> void:
-	if report.is_empty() and not _teacher_report_loading.is_empty():
-		show_loading_status()
+	if report.is_empty():
+		if not _teacher_report_loading.is_empty():
+			show_loading_status()
 		return
-	var sync_note := "Lilitaw ang offline na gawain pagkatapos kumonekta at mag-sync ang mag-aaral."
 	var report_lesson: Dictionary = report.get("lesson", {})
-	_show_report_date_filters(report_lesson)
 	if report_lesson.is_empty():
 		_show_report_overview()
-		if not report.get("publications", []).is_empty():
-			label(sync_note, 23, MUTED)
+	else:
+		_show_report_date_filters(report_lesson)
+		_show_report_activity()
+	if not report_lesson.is_empty() or not report.get("publications", []).is_empty():
+		teacher_ui.detail_note("Lilitaw ang offline na gawain pagkatapos kumonekta at mag-sync ang mag-aaral.")
+
+func _show_report_activity() -> void:
+	var total: int = report.students.size()
+	if total == 0:
+		if _report_has_filters(report.lesson):
+			teacher_ui.detail_card("Walang mag-aaral na tugma", "I-clear ang salaan o pumili ng ibang halaga.")
+			teacher_ui.detail_action("I-clear ang salaan", _clear_report_filters.bind(report.lesson), true)
+		else:
+			teacher_ui.detail_card("Wala pang mag-aaral sa ulat", "")
 		return
-	label("Iba pang salaan", 29, accent())
-	var mode_options := OptionButton.new()
-	mode_options.accessibility_name = "Uri ng laro sa ulat"
-	mode_options.add_item("Lahat ng laro")
-	var mode_ids: Array = [""]
-	for mode in activity_ui.NAMES:
-		mode_ids.append(mode)
-		mode_options.add_item(activity_ui.NAMES[mode])
-	mode_options.selected = maxi(0,mode_ids.find(report_mode))
-	style_option(mode_options)
-	mode_options.custom_minimum_size.y = 48
-	mode_options.add_to_group("workspace_targets")
-	mode_options.item_selected.connect(func(index):
-		report_mode = mode_ids[index]
-		load_report(report.lesson))
-	body.add_child(mode_options)
-	var student_options := OptionButton.new()
-	student_options.accessibility_name = "Mag-aaral sa ulat"
-	student_options.add_item("Lahat ng mag-aaral")
-	var student_ids: Array = [""]
-	for student in data.get("students", []):
-		student_ids.append(student.id)
-		student_options.add_item(student.first_name + " " + student.last_name)
-	student_options.selected = maxi(0,student_ids.find(report_student))
-	style_option(student_options)
-	student_options.custom_minimum_size.y = 48
-	student_options.add_to_group("workspace_targets")
-	student_options.item_selected.connect(func(index):
-		report_student = student_ids[index]
-		load_report(report.lesson))
-	body.add_child(student_options)
-	button("Lahat ng katayuan" if report_completion.is_empty() else ("Natapos" if report_completion == "complete" else "Hindi pa natapos"), func():
-		report_completion = "complete" if report_completion.is_empty() else ("unfinished" if report_completion == "complete" else "")
-		load_report(report.lesson), true)
-	var completed := 0
-	var scored := 0
-	var practiced := 0
 	var modes: Array = report.lesson.content.get("activities", []).map(func(a): return a.mode)
 	if not report.lesson.content.questions.is_empty():
 		modes.append("multiple_choice")
 	if not report_mode.is_empty():
 		modes = modes.filter(func(mode): return mode == report_mode)
+	var has_reading: bool = report.lesson.content.get("kind", "lesson") != "game"
 	var has_assessment := modes.any(func(mode): return mode not in ["flashcard", "typing"])
+	var has_practice := modes.any(func(mode): return mode in ["flashcard", "typing"])
+	var completed := 0
+	var scored := 0
+	var practiced := 0
+	var rows: VBoxContainer = teacher_ui.detail_list()
+	var missing := "walang tala sa napiling petsa" if not _report_date_label().is_empty() else "hindi pa naitala"
 	for item in report.students:
-		if item.reading != null and item.reading.complete:
-			completed += 1
+		var reading_done: bool = item.reading != null and item.reading.complete
+		var legacy_attempt: bool = report_mode in ["", "multiple_choice"] and item.attempt != null and item.attempt.complete
 		var attempts: Array = item.get("activity_attempts", []).filter(func(a):
-			return a.get("complete", false) and not a.get("pending_sync", false) and (report_mode.is_empty() or a.mode == report_mode))
-		if (report_mode in ["", "multiple_choice"] and item.attempt != null and item.attempt.complete and not item.attempt.get("pending_sync", false)) or attempts.any(func(a): return a.kind == "assessment"):
-			scored += 1
-		if attempts.any(func(a): return a.kind == "practice"):
-			practiced += 1
-	if report.lesson.content.get("kind", "lesson") != "game":
-		teacher_ui.report_meter("Naitalang pagbasa", completed, report.students.size())
-	if has_assessment:
-		teacher_ui.report_meter("Naitalang pagtataya", scored, report.students.size())
-		card("Karaniwang porsiyento ng tamang sagot", report_accuracy(report.students, report_mode))
-	if practiced > 0 or modes.any(func(mode): return mode in ["flashcard", "typing"]):
-		teacher_ui.report_meter("Naitalang pagsasanay", practiced, report.students.size())
-	label("Ang walang resulta ay hindi zero. Hiwalay ang pagbasa sa pagtataya at pagsasanay.", 23, Color("626953"))
-	if report.students.is_empty():
-		label("Walang mag-aaral na tugma sa napiling salaan.", 23, MUTED)
-	for item in report.students:
-		card(item.first_name + " " + item.last_name, report_line(item), func():
+			return a.get("complete", false) and (report_mode.is_empty() or a.mode == report_mode))
+		var confirmed := attempts.filter(func(a): return not a.get("pending_sync", false))
+		var assessment_done: bool = (legacy_attempt and not item.attempt.get("pending_sync", false)) or confirmed.any(func(a): return a.kind == "assessment")
+		var practice_done := confirmed.any(func(a): return a.kind == "practice")
+		var assessment_pending: bool = (legacy_attempt and item.attempt.get("pending_sync", false)) or attempts.any(func(a): return a.kind == "assessment" and a.get("pending_sync", false))
+		var practice_pending := attempts.any(func(a): return a.kind == "practice" and a.get("pending_sync", false))
+		completed += int(reading_done)
+		scored += int(assessment_done)
+		practiced += int(practice_done)
+		var statuses: Array[String] = []
+		if has_reading:
+			statuses.append("Pagbasa • " + ("natapos" if reading_done else missing))
+		if has_assessment:
+			statuses.append(_report_category_status("Pagtataya", assessment_done, assessment_pending, missing))
+		if has_practice:
+			statuses.append(_report_category_status("Pagsasanay", practice_done, practice_pending, missing))
+		var row: VBoxContainer = teacher_ui.detail_row(rows, _report_student_name(item), "\n".join(statuses), "", func():
 			report["selected_student"] = item
 			route = "report_detail"
-			render(), "Tingnan ang tala")
-	label(sync_note, 23, MUTED)
+			render())
+		row.name = "ReportStudentRow"
+	var summary: VBoxContainer = teacher_ui.detail_card("Progreso sa ulat", "Mga mag-aaral na may kumpirmadong tala")
+	summary.get_parent().name = "ReportSummary"
+	if has_reading:
+		teacher_ui.report_meter("Pagbasa", completed, total, summary)
+	if has_assessment:
+		teacher_ui.report_meter("Pagtataya", scored, total, summary)
+	if has_practice or practiced > 0:
+		teacher_ui.report_meter("Pagsasanay", practiced, total, summary)
+	if has_assessment:
+		teacher_ui.detail_note(report_accuracy(report.students, report_mode), summary)
+	_report_heading("Mga mag-aaral")
+	body.add_child(rows)
+
+func _report_category_status(title: String, complete: bool, awaiting_sync: bool, missing: String) -> String:
+	var status := "may tala" if complete else missing
+	if awaiting_sync:
+		status = status + " · may hinihintay na sync" if complete else "naghihintay ng sync"
+	return title + " • " + status
+
+func _report_date_label() -> String:
+	var dates: Array[String] = []
+	if not report_date_from.is_empty():
+		dates.append("Mula " + report_date_from)
+	if not report_date_to.is_empty():
+		dates.append("Hanggang " + report_date_to)
+	return " · ".join(dates)
+
+func _report_has_filters(item: Dictionary) -> bool:
+	return not _report_date_label().is_empty() or (not report_topic.is_empty() if item.is_empty() else not (report_mode.is_empty() and report_student.is_empty() and report_completion.is_empty()))
+
+func _report_filter_option(parent: VBoxContainer, key: String, title: String, choices: Array, selected: String) -> OptionButton:
+	parent.add_child(shell.home_text(title, 16, Color("443354"), 500))
+	var option := OptionButton.new()
+	option.name = key
+	option.accessibility_name = title
+	option.fit_to_longest_item = false
+	option.clip_text = true
+	for choice in choices:
+		option.add_item(choice[1])
+		var index := option.item_count - 1
+		option.set_item_metadata(index, choice[0])
+		if choice[0] == selected:
+			option.select(index)
+	style_option(option)
+	option.custom_minimum_size.y = 48
+	option.add_to_group("workspace_targets")
+	parent.add_child(option)
+	return option
 
 func _show_report_date_filters(item: Dictionary) -> void:
 	var filters := VBoxContainer.new()
 	filters.name = "ReportFilters"
-	filters.add_theme_constant_override("separation", 10)
-	var toggle := button("Salain ang ulat", func(): _toggle_report_filters(filters), true)
+	filters.add_theme_constant_override("separation", 8)
+	var toggle := _report_disclosure("Salain ang ulat", "Itago ang mga salaan", filters)
 	toggle.name = "ReportFilterToggle"
-	var selection: Array[String] = []
-	if item.is_empty() and not report_topic.is_empty():
-		for topic in report.get("topics", []):
-			if topic.key == report_topic:
-				selection.append(str(topic.label))
-	if not report_date_from.is_empty():
-		selection.append("Mula " + report_date_from)
-	if not report_date_to.is_empty():
-		selection.append("Hanggang " + report_date_to)
-	if not selection.is_empty():
-		label(" · ".join(selection), 23, MUTED)
-	body.add_child(filters)
-	filters.hide()
-	var topic_option: OptionButton
+	var form := filters
+	if not item.is_empty():
+		preload("res://scripts/TeacherControl.gd").raised(toggle, false, true)
+		var panel := PanelContainer.new()
+		panel.mouse_filter = Control.MOUSE_FILTER_PASS
+		panel.add_theme_stylebox_override("panel", shell.home_box(Color("fffdf5"), Color("dfd6ba"), 16, 0, 14))
+		filters.add_child(panel)
+		form = VBoxContainer.new()
+		form.add_theme_constant_override("separation", 8)
+		panel.add_child(form)
+	var applied: Array[String] = []
+	var options: Dictionary = {}
 	if item.is_empty():
-		filters.add_child(text_label("Paksa", 24))
-		topic_option = OptionButton.new()
-		topic_option.name = "ReportTopic"
-		topic_option.accessibility_name = "Paksa sa ulat"
-		topic_option.fit_to_longest_item = false
-		topic_option.clip_text = true
-		topic_option.add_item("Lahat ng paksa")
-		topic_option.set_item_metadata(0, "")
-		topic_option.select(0)
+		var topics: Array = [["", "Lahat ng paksa"]]
 		for topic in report.get("topics", []):
-			topic_option.add_item(topic.label)
-			var index := topic_option.item_count - 1
-			topic_option.set_item_metadata(index, topic.key)
-			if topic.key == report_topic:
-				topic_option.select(index)
-		style_option(topic_option)
-		topic_option.custom_minimum_size.y = 48
-		topic_option.add_to_group("workspace_targets")
-		filters.add_child(topic_option)
-	var from_field: LineEdit = field("ReportDateFrom", "Mula (YYYY-MM-DD)", report_date_from, false, filters, false)
-	var to_field: LineEdit = field("ReportDateTo", "Hanggang (YYYY-MM-DD)", report_date_to, false, filters, false)
+			topics.append([str(topic.key), str(topic.label)])
+		options["topic"] = _report_filter_option(filters, "ReportTopic", "Paksa", topics, report_topic)
+	else:
+		var modes: Array = [["", "Lahat ng laro"]]
+		for mode in activity_ui.NAMES:
+			modes.append([mode, activity_ui.NAMES[mode]])
+		var students: Array = [["", "Lahat ng mag-aaral"]]
+		for student in data.get("students", []):
+			students.append([str(student.id), _report_student_name(student)])
+		options["mode"] = _report_filter_option(form, "ReportMode", "Uri ng laro", modes, report_mode)
+		options["student"] = _report_filter_option(form, "ReportStudent", "Mag-aaral", students, report_student)
+		options["completion"] = _report_filter_option(form, "ReportCompletion", "Katayuan", [["", "Lahat ng katayuan"], ["complete", "Natapos"], ["unfinished", "Hindi pa natapos"]], report_completion)
+	for option: OptionButton in options.values():
+		if option.selected > 0:
+			applied.append(option.get_item_text(option.selected))
+	var dates := _report_date_label()
+	if not dates.is_empty():
+		applied.append(dates)
+	if not applied.is_empty():
+		var note: Label = shell.home_text(" · ".join(applied), 15, Color("625842"))
+		body.add_child(note)
+		body.move_child(note, filters.get_index())
+	var from_field: LineEdit = field("ReportDateFrom", "Mula (YYYY-MM-DD)", report_date_from, false, form, false)
+	var to_field: LineEdit = field("ReportDateTo", "Hanggang (YYYY-MM-DD)", report_date_to, false, form, false)
+	var date_errors: Dictionary = {}
 	for date_field in [from_field, to_field]:
+		var caption: Label = date_field.get_meta("keyboard_label")
+		caption.add_theme_font_size_override("font_size", 16)
+		caption.add_theme_color_override("font_color", Color("443354"))
 		date_field.max_length = 10
 		date_field.placeholder_text = "Anumang petsa"
 		date_field.add_theme_color_override("font_placeholder_color", Color("626953"))
-	var date_error := text_label("", 23, Color("982c23"))
-	date_error.hide()
-	filters.add_child(date_error)
-	var apply := func():
+		var error: Label = shell.home_text("", 15, Color("982c23"))
+		date_errors[date_field] = error
+		var group: Node = date_field.get_parent()
+		group.add_child(error)
+		group.move_child(error, date_field.get_index())
+		error.hide()
+	var apply := button("Ilapat ang salaan", func():
+		for error: Label in date_errors.values():
+			error.hide()
 		var from_date := from_field.text.strip_edges()
 		var to_date := to_field.text.strip_edges()
 		for date_field in [from_field, to_field]:
 			if not _valid_report_date(date_field.text.strip_edges()):
-				date_error.text = "Maglagay ng wastong petsa sa anyong YYYY-MM-DD."
-				date_error.show()
+				date_errors[date_field].text = "Maglagay ng wastong petsa sa anyong YYYY-MM-DD."
+				date_errors[date_field].show()
 				date_field.grab_focus()
 				return
 		if not from_date.is_empty() and not to_date.is_empty() and from_date > to_date:
-			date_error.text = "Dapat mauna ang petsang Mula sa petsang Hanggang."
-			date_error.show()
+			date_errors[to_field].text = "Dapat mauna ang petsang Mula sa petsang Hanggang."
+			date_errors[to_field].show()
 			to_field.grab_focus()
 			return
-		date_error.hide()
 		report_date_from = from_date
 		report_date_to = to_date
-		if is_instance_valid(topic_option):
-			report_topic = str(topic_option.get_selected_metadata())
-		filters.hide()
-		toggle.text = "Salain ang ulat"
-		await _teacher_load_report(_teacher_report_payload(item))
-	button("Ilapat ang salaan", apply, false, filters)
-	button("I-clear ang salaan" if item.is_empty() else "I-clear ang mga petsa", func():
-		report_date_from = ""
-		report_date_to = ""
 		if item.is_empty():
-			report_topic = ""
-		# The current result can already be cached under the cleared selection.
+			report_topic = str(options.topic.get_selected_metadata())
+		else:
+			report_mode = str(options.mode.get_selected_metadata())
+			report_student = str(options.student.get_selected_metadata())
+			report_completion = str(options.completion.get_selected_metadata())
+		_close_report_filters(filters, toggle)
+		await _teacher_load_report(_teacher_report_payload(item)), false, form)
+	_style_teacher_home_primary(apply)
+	var clear := button("I-clear ang salaan", func():
+		for option: OptionButton in options.values():
+			option.select(0)
 		from_field.clear()
 		to_field.clear()
-		if is_instance_valid(topic_option):
-			topic_option.select(0)
-		date_error.hide()
-		filters.hide()
-		toggle.text = "Salain ang ulat"
-		await _teacher_load_report(_teacher_report_payload(item)), true, filters)
+		for error: Label in date_errors.values():
+			error.hide()
+		_close_report_filters(filters, toggle)
+		await _clear_report_filters(item), true, form)
+	_style_teacher_home_utility(clear)
 
-func _toggle_report_filters(filters: VBoxContainer) -> void:
-	filters.visible = not filters.visible
-	var toggle := body.get_node("ReportFilterToggle") as Button
-	toggle.text = "Itago ang mga salaan" if filters.visible else "Salain ang ulat"
+func _report_disclosure(title: String, collapse_title: String, content: VBoxContainer) -> Button:
+	var toggle := button(title, func():
+		content.visible = not content.visible
+		var control: Button = content.get_meta("disclosure_button")
+		control.text = collapse_title if content.visible else title
+		control.icon = UiIcon.EXPANDED if content.visible else UiIcon.COLLAPSED
+		_layout(), true)
+	UiIcon.button(toggle, UiIcon.COLLAPSED, 20, true)
+	_style_teacher_home_utility(toggle)
+	content.set_meta("disclosure_button", toggle)
+	body.add_child(content)
+	content.hide()
+	return toggle
+
+func _close_report_filters(filters: VBoxContainer, toggle: Button) -> void:
+	filters.hide()
+	toggle.text = "Salain ang ulat"
+	toggle.icon = UiIcon.COLLAPSED
 	_layout()
+
+func _clear_report_filters(item: Dictionary) -> void:
+	report_date_from = ""
+	report_date_to = ""
+	if item.is_empty():
+		report_topic = ""
+	else:
+		report_mode = ""
+		report_student = ""
+		report_completion = ""
+	await _teacher_load_report(_teacher_report_payload(item))
 
 func _valid_report_date(value: String) -> bool:
 	if value.is_empty():
@@ -2047,34 +2401,48 @@ func _valid_report_date(value: String) -> bool:
 	return day <= days[month - 1]
 
 func _show_report_overview() -> void:
-	if report.is_empty():
-		return
 	var publications: Array = report.get("publications", [])
+	var overview_unavailable: bool = report.get("overview_unavailable", false)
+	if overview_unavailable:
+		teacher_ui.detail_note("Hindi pa available sa server ang buod at mga salaan para sa buong klase. Pumili ng aralin o laro para makita ang ulat nito.")
 	if publications.is_empty():
-		if report.get("topics", []).is_empty():
-			card("Wala pang ulat", "Magbahagi muna ng aralin o laro sa napiling klase.")
+		if overview_unavailable or not _report_has_filters({}):
+			teacher_ui.detail_card("Wala pang ulat", "Magbahagi muna ng aralin o laro sa napiling klase.")
 		else:
-			card("Walang tugmang paksa", "Pumili ng ibang paksa o i-clear ang salaan.")
+			teacher_ui.detail_card("Walang tugmang ulat", "Pumili ng ibang paksa o i-clear ang salaan.")
+			teacher_ui.detail_action("I-clear ang salaan", _clear_report_filters.bind({}), true)
+		if not overview_unavailable:
+			_show_report_date_filters({})
 		return
-	label("Mga paksang kailangang sanayin", 30, accent())
+	if not overview_unavailable:
+		_show_report_topic_summary()
+		_show_report_date_filters({})
+	_report_heading("Mga aralin at laro")
+	var rows: VBoxContainer = teacher_ui.detail_list()
+	body.add_child(rows)
+	for publication in publications:
+		teacher_ui.detail_row(rows, str(publication.title), "", "", load_report.bind(publication))
+
+func _show_report_topic_summary() -> void:
+	_report_heading("Mga paksang kailangang sanayin")
 	var has_graded := false
-	var has_weak := false
+	var weak_topics: VBoxContainer = teacher_ui.detail_list()
+	body.add_child(weak_topics)
 	for summary in report.get("topic_summaries", []):
 		if summary.average == null:
 			continue
 		has_graded = true
 		if float(summary.average) >= 75.0 - 1e-10:
 			continue
-		has_weak = true
+		if weak_topics.get_child_count() > 0:
+			_teacher_home_divider(weak_topics)
 		var percent := floorf(float(summary.average) * 10.0) / 10.0
-		card(summary.label, "%.1f%% mula sa %d pagtataya" % [percent, int(summary.attempts)])
+		weak_topics.add_child(shell.home_text(str(summary.label), 16, Color("443354"), 600))
+		teacher_ui.detail_note("%.1f%% mula sa %d pagtataya" % [percent, int(summary.attempts)], weak_topics)
 	if not has_graded:
-		label("Walang namarkahang pagtataya sa napiling paksa at petsa.", 23, MUTED)
-	elif not has_weak:
-		label("Umabot sa 75% ang lahat ng paksang may namarkahang pagtataya.", 23, MUTED)
-	label("Mga aralin at laro", 29, accent())
-	for publication in publications:
-		button(publication.title, func(): load_report(publication), true)
+		teacher_ui.detail_note("Walang namarkahang pagtataya sa napiling paksa at petsa.")
+	elif weak_topics.get_child_count() == 0:
+		teacher_ui.detail_note("Umabot sa 75% ang lahat ng paksang may namarkahang pagtataya.")
 
 func report_accuracy(students: Array, mode: String) -> String:
 	var percentage_sum := 0.0
@@ -2099,7 +2467,7 @@ func report_accuracy(students: Array, mode: String) -> String:
 			count += 1
 	if count == 0:
 		return "Wala pang namarkahang pagtataya sa napiling ulat."
-	return "%d%% mula sa %d pagtataya" % [roundi(percentage_sum / count), count]
+	return "Karaniwang tamang sagot · %d%% mula sa %d pagtataya" % [roundi(percentage_sum / count), count]
 
 func load_report(item: Dictionary) -> void:
 	if busy:
@@ -2118,78 +2486,88 @@ func load_report(item: Dictionary) -> void:
 		report = response
 		render()
 
-func report_line(item: Dictionary) -> String:
-	var read_done: bool = item.reading != null and item.reading.complete
-	var dated := not report_date_from.is_empty() or not report_date_to.is_empty()
+func _report_evidence_row(parent: VBoxContainer, title: String, result: String) -> void:
+	if parent.get_child_count() > 0:
+		_teacher_home_divider(parent)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	parent.add_child(row)
+	var name_label: Label = shell.home_text(title, 15, Color("443354"), 550)
+	var result_label: Label = shell.home_text(result.left(1).to_upper() + result.substr(1), 15, Color("625842"))
+	for column in [name_label, result_label]:
+		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(column)
+
+func _report_student_evidence(item: Dictionary, evidence: VBoxContainer) -> void:
+	var content: Dictionary = report.lesson.content
+	var dated := not _report_date_label().is_empty()
 	var missing := "walang tala sa napiling petsa" if dated else "hindi pa naitala"
-	var result := "Pagtataya: " + missing
-	if report.lesson.content.questions.is_empty():
-		result = "Mga laro:" if not report.lesson.content.get("activities", []).is_empty() else "Pagbasa lamang · walang pagtataya"
-	elif item.attempt != null and item.attempt.get("pending_sync", false):
-		result = "Pili-salita · Naghihintay ng sync"
-	elif item.attempt != null and item.attempt.complete and item.attempt.get("score") != null:
-		result = "Pili-salita · " + Presentation.score_text(int(item.attempt.score), int(item.attempt.total))
-	for a in report.lesson.content.get("activities", []):
-		if not report_mode.is_empty() and a.mode != report_mode:
+	if content.get("kind", "lesson") != "game":
+		var read_done: bool = item.reading != null and item.reading.complete
+		var reading_status := "natapos" if read_done else (missing if dated and item.reading == null else "hindi pa natapos")
+		_report_evidence_row(evidence, "Pagbasa", reading_status)
+	var records: Array = item.get("activity_attempts", []).filter(func(a):
+		return report_mode.is_empty() or a.mode == report_mode)
+	var legacy = item.get("attempt")
+	if not content.questions.is_empty() and report_mode in ["", "multiple_choice"]:
+		var legacy_mirrored := legacy != null and records.any(func(a): return a.has("id") and a.id == legacy.get("id"))
+		if not legacy_mirrored:
+			var result := missing
+			if legacy != null and legacy.get("pending_sync", false):
+				result = "naghihintay ng sync"
+			elif legacy != null and legacy.complete and legacy.get("score") != null:
+				result = Presentation.score_text(int(legacy.score), int(legacy.total))
+			_report_evidence_row(evidence, "Pili-salita", result)
+	for recorded in records:
+		_report_evidence_row(evidence, str(activity_ui.NAMES.get(recorded.mode, recorded.mode)), _activity_result_text(recorded))
+	for activity in content.get("activities", []):
+		if not report_mode.is_empty() and activity.mode != report_mode:
 			continue
-		var found := false
-		for recorded in item.get("activity_attempts", []):
-			if recorded.activity_id == a.id:
-				result += "\n" + activity_summary(recorded)
-				found = true
-		if not found:
-			result += "\n" + str(activity_ui.NAMES[a.mode]) + " · " + (missing if dated else "hindi pa nasisimulan")
-	var reading_status := "Pagbasa: natapos" if read_done else ("Pagbasa: " + missing if dated and item.reading == null else "Pagbasa: hindi pa natapos")
-	return ("Larong walang babasahin" if report.lesson.content.get("kind", "lesson") == "game" else reading_status) + "\n" + result
+		if not records.any(func(recorded): return recorded.activity_id == activity.id):
+			_report_evidence_row(evidence, str(activity_ui.NAMES.get(activity.mode, activity.mode)), missing if dated else "hindi pa nasisimulan")
 
 func show_report_detail() -> void:
-	var item: Dictionary = report.selected_student
-	if not report_date_from.is_empty():
-		label("Mula " + report_date_from, 23, MUTED)
-	if not report_date_to.is_empty():
-		label("Hanggang " + report_date_to, 23, MUTED)
-	card(item.first_name + " " + item.last_name, item.username + "\n" + report_line(item))
-	for recorded in item.get("activity_attempts", []):
-		card(str(activity_ui.NAMES[recorded.mode]), activity_summary(recorded))
-	label("Mga Nakamit · kabuuan sa klase", 30, accent())
+	var item: Dictionary = report.get("selected_student", {})
+	if item.is_empty() or not report.has("lesson"):
+		teacher_ui.detail_note("Bumalik sa ulat upang pumili ng mag-aaral.")
+		return
+	var dates := _report_date_label()
+	if not dates.is_empty():
+		teacher_ui.detail_note(dates)
+	if not str(item.get("username", "")).is_empty():
+		teacher_ui.detail_note(str(item.username))
+	var attempt = item.get("attempt")
+	if report_mode in ["", "multiple_choice"] and attempt != null and not attempt.get("answers", []).is_empty():
+		var answers := VBoxContainer.new()
+		answers.name = "ReportAnswers"
+		answers.add_theme_constant_override("separation", 8)
+		var toggle := _report_disclosure("Tingnan ang mga sagot", "Itago ang mga sagot", answers)
+		preload("res://scripts/TeacherControl.gd").raised(toggle, false, true)
+		for i in range(attempt.answers.size()):
+			var answer: Dictionary = attempt.answers[i]
+			_report_heading("Tanong " + str(i + 1), answers)
+			feedback_card(answer, str(answer.get("explanation", ""))).reparent(answers, false)
+	var evidence: VBoxContainer = teacher_ui.detail_card("Naitalang gawain", "")
+	var rows := VBoxContainer.new()
+	rows.name = "ReportEvidence"
+	rows.add_theme_constant_override("separation", 7)
+	evidence.add_child(rows)
+	_report_student_evidence(item, rows)
+	if rows.get_child_count() == 0:
+		teacher_ui.detail_note("Walang naitalang gawain para sa napiling salaan.", evidence)
+	_report_heading("Mga Nakamit · kabuuan sa klase")
 	if item.get("achievements", []).is_empty():
-		card("Wala pang badge", "Lilitaw dito ang mga nakamit sa pagbasa at Pili-salita.")
+		teacher_ui.detail_note("Wala pang badge. Lilitaw dito ang mga nakamit sa pagbasa at Pili-salita.")
 	for definition in report.get("achievement_catalog", []):
 		for award in item.get("achievements", []):
 			if award.achievement_id == definition.id:
-				card(definition.name, definition.description + "\n" + achievement_date(award))
-	if item.attempt != null:
-		for i in range(item.attempt.answers.size()):
-			var answer: Dictionary = item.attempt.answers[i]
-			label("Tanong " + str(i+1), 29)
-			feedback_card(answer, str(answer.explanation))
-	button("Bumalik sa ulat", func():
-		route = "reports"
-		render(), true)
+				teacher_ui.detail_card(definition.name, definition.description + "\n" + achievement_date(award))
 
 func show_profile() -> void:
-	if not teacher:
-		student_ui.profile()
-		return
-	Motion.toggle(body, false, teacher)
-	if not teacher:
-		GameAudio.controls(self)
-	var name_value: String = str(Backend.profile.get("display_name", str(Backend.profile.get("first_name", "")) + " " + str(Backend.profile.get("last_name", ""))))
-	var email: String = Backend.profile.get("email", "")
-	card(name_value, "Guro" if email.is_empty() else "Guro\nEmail sa pag-sign in: " + email)
 	if teacher:
-		teacher_ui.row("Mga klase ko", "%s klase" % classes.size(), func(): navigate(1))
-		teacher_ui.row("Gabay sa guro", "Mula pagbuo ng klase hanggang sa ulat", func(): teacher_ui.open_route("teacher_guide"), "lessons")
-	if not teacher:
-		field("display_name", "Pangalang ipapakita", name_value)
-		button("I-save ang pangalan", native_accounts.save_profile)
-		button("Palitan ang password", func():
-			guard(func():
-				route = "account_password"
-				dirty = false
-				render()), true)
-		button("Kailangan ko ng tulong", func(): notify("Lumapit sa guro kung kailangan mo ng tulong sa account o aralin.", "information", "Tutulungan ka ng iyong guro"), true)
-	button("Mag-sign out", sign_out, true)
+		teacher_ui.profile()
+	else:
+		student_ui.profile()
 
 func sign_out(handoff_confirmed := false) -> void:
 	if not handoff_confirmed and not native_accounts.credentials.is_empty():
@@ -2243,35 +2621,65 @@ func system_back() -> void:
 	back()
 
 func back() -> void:
-	if (teacher and (route not in _tab_routes() or (route == "reports" and report.has("lesson")))) or route in ["reader","question","review","overview","editor","preview","publish","report_detail"]:
+	if not teacher and route == "profile" and student_ui.editing_avatar():
+		student_ui.cancel_avatar_edit()
+		return
+	if not teacher and route == "profile" and student_ui.editing_name():
+		student_ui.cancel_name_edit()
+		return
+	if route == "workspace_settings" or (not teacher and route == "account_password"):
+		navigate(-1)
+		return
+	if _student_full_screen() or (teacher and (route not in _tab_routes() or (route == "reports" and report.has("lesson")))) or route in ["reader","question","review","overview","editor","preview","publish","report_detail"]:
 		navigate(-1)
 	else:
 		navigate(0)
 
-# Teacher Home uses proposal pixels and the existing controller actions.
 func _teacher_class_badge() -> void:
+	var home := _teacher_home()
 	var target := button("", choose_class, true)
 	target.name = "TeacherClassSelector"
 	target.disabled = busy or route in ["publish", "account_review", "account_pending", "account_credentials", "publication_done"]
+	var class_name_text := str(selected_class.get("name", "Klase"))
+	target.accessibility_name = "Palitan ang klase: " + class_name_text
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", shell.home_box(Color("edf2e2"), Color("d5dfc6"), 16, 0, 12))
+	var face: StyleBoxFlat = shell.home_box(Color("fffdf6"), Color("ded4bb"), 14, 0, 5) if home else shell.home_box(Color("edf2e2"), Color("d5dfc6"), 16, 0, 12)
+	if home:
+		panel.mouse_filter = Control.MOUSE_FILTER_PASS
+		face.content_margin_left = 11
+		face.content_margin_right = 11
+	panel.add_theme_stylebox_override("panel", face)
 	body.remove_child(target)
 	body.add_child(panel)
 	target.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	target.add_theme_stylebox_override("hover", target.get_theme_stylebox("normal"))
-	target.add_theme_stylebox_override("pressed", shell.home_box(Color("b8d39d66"), Color.TRANSPARENT, 14, 0, 0))
 	target.add_theme_stylebox_override("disabled", StyleBoxEmpty.new())
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 10)
 	panel.add_child(row)
 	panel.add_child(target)
+	if home:
+		target.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		panel.move_child(target, 0)
+		# The hit area stays inset. Extend only the paint to the card's edges.
+		var held := face.duplicate() as StyleBoxFlat
+		held.bg_color = Color("eff2e4")
+		for edge in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
+			held.set_expand_margin(edge, face.get_margin(edge))
+		held.set_content_margin_all(0)
+		target.add_theme_stylebox_override("pressed", held)
+		target.add_theme_stylebox_override("hover_pressed", held)
+	else:
+		target.add_theme_stylebox_override("pressed", shell.home_box(Color("b8d39d66"), Color.TRANSPARENT, 14, 0, 0))
 	row.add_child(shell.home_art("workspace/teacher-nav-classes-v1.webp", Vector2(29,29)))
 	var copy := VBoxContainer.new()
 	copy.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if home:
+		copy.alignment = BoxContainer.ALIGNMENT_CENTER
 	row.add_child(copy)
-	copy.add_child(shell.home_text(str(selected_class.get("name", "Klase")), 15, Color("365d3b"), 500))
+	copy.add_child(shell.home_text(class_name_text, 15, Color("365d3b"), 500))
 	var metadata: Array[String] = []
 	if selected_class.has("grade"):
 		metadata.append("Baitang " + str(selected_class.grade))
@@ -2279,124 +2687,209 @@ func _teacher_class_badge() -> void:
 		metadata.append(str(selected_class.school_year))
 	if not metadata.is_empty():
 		copy.add_child(shell.home_text(" · ".join(metadata), 11, Color("886427")))
-	var change: Label = shell.home_text("Klase" if target.disabled else "Palitan ↓", 14, Color("365d3b"))
+	var change: Label = shell.home_text("Palitan" if home else ("Klase" if target.disabled else "Palitan"), 14, Color("365d3b"))
 	change.autowrap_mode = TextServer.AUTOWRAP_OFF
+	change.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	row.add_child(change)
+	if not home and not target.disabled:
+		row.add_child(UiIcon.art(UiIcon.DOWN, 16))
 
+func _show_teacher_home() -> void:
+	if not selected_class.get("active", true):
+		var archive := _teacher_mission(body, "Ulat", "reports", "Naka-archive ang klase", "Maaari mo pa ring tingnan ang mga ulat. Ibalik ang klase sa Klase para makapag-edit muli.", navigate.bind(3), "Tingnan ang mga ulat")
+		button("Pamahalaan ang klase", navigate.bind(1), true, archive)
+		return
+	var columns := BoxContainer.new()
+	columns.name = "TeacherHomeColumns"
+	columns.vertical = true
+	columns.add_theme_constant_override("separation", 18)
+	body.add_child(columns)
+	columns.resized.connect(func(): columns.vertical = columns.size.x < 650)
+	var work := VBoxContainer.new()
+	work.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	work.size_flags_stretch_ratio = 1.2
+	columns.add_child(work)
+	var tools := VBoxContainer.new()
+	tools.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tools.add_theme_constant_override("separation", 8)
+	columns.add_child(tools)
 
-func _teacher_mission(title: String, description: String, action: Callable, cta: String) -> void:
+	var drafts: Array = data.get("drafts", []).filter(func(item): return not item.get("published", false))
+	if data.get("students", []).is_empty():
+		_teacher_mission(work, "Paghahanda ng klase", "classes", "Idagdag ang unang mag-aaral", "Gumawa ng account para makapasok ang mag-aaral sa klase.", native_accounts.start, "Magdagdag ng mag-aaral")
+	elif not drafts.is_empty():
+		var draft: Dictionary = drafts[0]
+		var game: bool = draft.content.get("kind", "lesson") == "game"
+		var title := str(draft.content.get("title", "")).strip_edges()
+		if title.is_empty():
+			title = "Larong walang pamagat" if game else "Araling walang pamagat"
+		var pages: int = draft.content.get("pages", []).size()
+		var detail := "Wala pang pahina ng babasahin." if pages == 0 else "%s pahina ng babasahin" % pages
+		_teacher_mission(work, "Draft na laro" if game else "Draft na aralin", "lessons", title, "" if game else detail, edit_draft.bind(draft), "Ituloy ang laro" if game else "Ituloy ang aralin")
+	elif not data.get("lessons", []).is_empty():
+		_teacher_mission(work, "Ulat", "reports", "Tingnan ang progreso ng klase", "Balikan ang mga tala ng pagbasa at pagtataya.", navigate.bind(3), "Tingnan ang pag-unlad")
+	else:
+		_teacher_mission(work, "Paghahanda ng aralin", "lessons", "Ihanda ang unang aralin", "Magdagdag ng babasahin. Maaari mo rin itong sundan ng laro.", new_draft, "Gumawa ng aralin")
+	_teacher_links(tools, drafts.size())
+
+func _teacher_mission(parent: Control, caption: String, icon: String, title: String, description: String, action: Callable, cta: String) -> VBoxContainer:
 	var panel := PanelContainer.new()
 	panel.name = "TeacherMission"
-	panel.add_theme_stylebox_override("panel", shell.home_box(Color("f0f3e7"), Color("d4ddc6"), 20, 0, 18))
-	body.add_child(panel)
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override("panel", shell.home_box(Color("edf2df"), Color("d4debf"), 20, 0, 14))
+	parent.add_child(panel)
 	var column := VBoxContainer.new()
-	column.add_theme_constant_override("separation", 10)
+	column.add_theme_constant_override("separation", 9)
 	panel.add_child(column)
 	var kicker := HBoxContainer.new()
 	kicker.add_theme_constant_override("separation", 8)
 	column.add_child(kicker)
-	var icon := "classes" if data.get("students", []).is_empty() else ("reports" if cta == "Tingnan ang pag-unlad" else "lessons")
-	kicker.add_child(shell.home_art("workspace/teacher-nav-" + icon + "-v1.webp", Vector2(26,26)))
-	var caption := "SIMULAN DITO" if icon == "classes" else ("HANDA NANG BALIKAN" if icon == "reports" else ("ITULOY ANG INIHAHANDA" if cta == "Ituloy ang aralin" else "SUSUNOD NA HAKBANG"))
-	var caption_label: Label = shell.home_text(caption, 11, Color("365d3b"))
+	kicker.add_child(shell.home_art("workspace/teacher-nav-" + icon + "-v1.webp", Vector2(22, 22)))
+	var caption_label: Label = shell.home_text(caption, 14, Color("365d3b"), 500)
 	caption_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	kicker.add_child(caption_label)
-	column.add_child(shell.home_text(title, 25, Color("2c4f36"), 500))
-	column.add_child(shell.home_text(description, 13, Color("886427")))
+	column.add_child(shell.home_text(title, 26, Color("294936"), 600))
+	if not description.is_empty():
+		column.add_child(shell.home_text(description, 15, Color("4f5c43")))
 	var primary := button(cta, action, false, column)
 	primary.name = "TeacherPrimaryAction"
+	_style_teacher_home_primary(primary)
+	return column
 
-func _teacher_links() -> void:
-	teacher_ui.class_code()
-	var heading := HBoxContainer.new()
-	body.add_child(heading)
-	var title: Label = shell.home_text("Sa klase mo", 17, Color("493553"), 500)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	heading.add_child(title)
-	var count_label: Label = shell.home_text("%s mag-aaral" % data.get("students", []).size(), 11, Color("886427"))
-	count_label.autowrap_mode = TextServer.AUTOWRAP_OFF
-	heading.add_child(count_label)
-	var drafts := 0
-	for item in data.get("drafts", []):
-		if not item.get("published", false):
-			drafts += 1
-	_teacher_shortcut("Mga mag-aaral", "Mga account ng klase", "classes", 1)
-	_teacher_shortcut("Mga aralin", "%s nailathala · %s draft" % [data.get("lessons", []).size(), drafts], "lessons", 2)
-	_teacher_shortcut("Pag-unlad ng klase", "Pagbasa at pagtataya", "reports", 3)
+func _style_teacher_home_primary(target: Button) -> void:
+	const ControlStyle = preload("res://scripts/TeacherControl.gd")
+	ControlStyle.raised(target, true, true)
+	ControlStyle.forward_icon(target)
+	var pressed := target.get_theme_stylebox("normal").duplicate() as StyleBoxFlat
+	pressed.bg_color = pressed.bg_color.darkened(0.08)
+	pressed.shadow_offset.y = 1
+	target.add_theme_stylebox_override("pressed", pressed)
+	target.add_theme_stylebox_override("hover_pressed", pressed)
 
-func _teacher_shortcut(title: String, detail: String, icon: String, destination: int) -> void:
-	var target := button("", func(): teacher_ui.open_route("roster") if destination == 1 else navigate(destination), true)
+func _style_teacher_home_utility(target: Button) -> void:
+	var resting := StyleBoxEmpty.new()
+	resting.content_margin_left = 8
+	resting.content_margin_right = 8
+	resting.content_margin_top = 2
+	resting.content_margin_bottom = 2
+	var held: StyleBoxFlat = shell.home_box(Color("e6edd6"), Color.TRANSPARENT, 10, 0, 0)
+	held.set_border_width_all(0)
+	held.content_margin_left = 8
+	held.content_margin_right = 8
+	held.content_margin_top = 2
+	held.content_margin_bottom = 2
+	for state in ["normal", "hover", "disabled"]:
+		target.add_theme_stylebox_override(state, resting)
+	for state in ["pressed", "hover_pressed"]:
+		target.add_theme_stylebox_override(state, held)
+	target.custom_minimum_size = Vector2(48, 48)
+	target.set_meta("wrap_text", false)
+	target.autowrap_mode = TextServer.AUTOWRAP_OFF
+
+func _teacher_links(parent: VBoxContainer, drafts: int) -> void:
+	parent.add_child(shell.home_text("Sa klase mo", 20, Color("443354"), 600))
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 0)
+	parent.add_child(list)
+	_teacher_shortcut(list, "Mga mag-aaral", "%s mag-aaral" % data.get("students", []).size(), "classes", 1)
+	_teacher_shortcut(list, "Mga aralin", "%s nailathala · %s draft" % [data.get("lessons", []).size(), drafts], "lessons", 2)
+	_teacher_shortcut(list, "Pag-unlad ng klase", "Pagbasa at pagtataya", "reports", 3)
+	_teacher_home_divider(list)
+	teacher_ui.class_code(list)
+
+func _teacher_home_divider(parent: Control) -> ColorRect:
+	var divider := ColorRect.new()
+	divider.custom_minimum_size.y = 1
+	divider.color = Color("e2d8bc")
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(divider)
+	return divider
+
+func _teacher_shortcut(list: VBoxContainer, title: String, detail: String, icon: String, destination: int) -> void:
+	if list.get_child_count() > 0:
+		_teacher_home_divider(list)
+	var target := _teacher_list_row(list, title, detail, icon, func(): teacher_ui.open_route("roster") if destination == 1 else navigate(destination))
 	target.name = "TeacherShortcut" + str(destination)
-	target.custom_minimum_size.y = 60
-	var normal: StyleBoxFlat = shell.home_box(Color("fffef8"), Color("e3e2d4"), 16, 0, 12)
-	normal.set_border_width_all(1)
+
+func _teacher_list_row(list: VBoxContainer, title: String, detail: String, icon: Variant, action: Callable, current := false) -> Button:
 	var panel := PanelContainer.new()
-	panel.add_theme_stylebox_override("panel", normal)
-	body.remove_child(target)
-	body.add_child(panel)
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	list.add_child(panel)
+	var padding := StyleBoxEmpty.new()
+	padding.content_margin_top = 3
+	padding.content_margin_bottom = 3
+	panel.add_theme_stylebox_override("panel", padding)
+	var target := button("", action, true, panel)
+	target.accessibility_name = title if detail.is_empty() else title + ". " + detail
 	target.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
 	target.add_theme_stylebox_override("hover", target.get_theme_stylebox("normal"))
-	target.add_theme_stylebox_override("pressed", shell.home_box(Color("b8d39d66"), Color.TRANSPARENT, 14, 0, 0))
+	target.add_theme_stylebox_override("pressed", StyleBoxEmpty.new())
+	target.add_theme_stylebox_override("hover_pressed", target.get_theme_stylebox("pressed"))
 	target.add_theme_stylebox_override("disabled", StyleBoxEmpty.new())
 	var row := HBoxContainer.new()
 	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_theme_constant_override("separation", 12)
 	panel.add_child(row)
-	panel.add_child(target)
-	row.add_child(shell.home_art("workspace/teacher-nav-" + icon + "-v1.webp", Vector2(30,30)))
+	if icon is Texture2D:
+		row.add_child(UiIcon.art(icon, 28))
+	elif not icon.is_empty():
+		var icon_prefix := "nav-" if icon == "games" else "teacher-nav-"
+		row.add_child(shell.home_art("workspace/" + icon_prefix + icon + "-v1.webp", Vector2(28,28)))
 	var copy := VBoxContainer.new()
 	copy.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	copy.alignment = BoxContainer.ALIGNMENT_CENTER
 	copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_child(copy)
-	copy.add_child(shell.home_text(title, 16, Color("493553"), 500))
-	copy.add_child(shell.home_text(detail, 11, Color("886427")))
-	var arrow: TextureRect = shell.home_art("entry/back-arrow-green-v1.webp", Vector2(20,20))
-	arrow.flip_h = true
-	row.add_child(arrow)
+	copy.add_child(shell.home_text(title, 16, Color("365d3b") if current else Color("443354"), 550 if current else 500))
+	if not detail.is_empty():
+		copy.add_child(shell.home_text(detail, 13, Color("365d3b") if current else Color("625842")))
+	var arrow_slot := CenterContainer.new()
+	arrow_slot.custom_minimum_size.x = 32
+	arrow_slot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(arrow_slot)
+	var arrow := UiIcon.art(UiIcon.FORWARD, 21)
+	arrow_slot.add_child(arrow)
+	target.draw.connect(func():
+		if target.get_draw_mode() in [BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]:
+			var center := Vector2(target.size.x - arrow_slot.size.x / 2.0, target.size.y / 2.0)
+			target.draw_circle(center, 15, Color("d5e4bd"), true, -1.0, true))
+	return target
 
 
 func _teacher_onboarding() -> void:
-	label("ANG UNANG HAKBANG", 20, accent())
-	label("Isang klase, maraming bagong tuklas.", 42)
-	label("Ihanda ang lugar ng iyong mga mag-aaral sa Laro’t Wika.", 25, MUTED)
-	var steps := ["Gumawa ng klase", "Idagdag ang mga mag-aaral", "Ihanda ang unang aralin"]
-	var details := ["Pangalan ng iyong klase.", "Gumawa ng student account sa app.", "May babasahin; puwedeng sundan ng laro."]
-	for i in range(3):
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 12)
-		body.add_child(row)
-		var number: Label = shell.home_text(str(i + 1), 24, accent(), 550)
-		number.custom_minimum_size.x = 24
-		row.add_child(number)
-		var copy := VBoxContainer.new()
-		copy.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		row.add_child(copy)
-		copy.add_child(shell.home_text(steps[i], 16, Color("493553"), 500))
-		copy.add_child(shell.home_text(details[i], 12, Color("886427")))
-	var primary := button("Gumawa ng unang klase", func(): teacher_ui.open_route("class_create"))
-	primary.name = "TeacherFirstClass"
+	var column := _teacher_mission(body, "Paghahanda ng klase", "classes", "Ihanda ang unang klase", "Pagkatapos gumawa ng klase, makapagdagdag ka ng mga mag-aaral at makapagbahagi ng aralin.", teacher_ui.open_route.bind("class_create"), "Gumawa ng unang klase")
+	column.get_node("TeacherPrimaryAction").name = "TeacherFirstClass"
 
 func show_teacher_games() -> void:
 	if not selected_class.get("active", true):
-		card("Naka-archive ang klase", "Ibalik muna ang klase upang gumawa ng laro.")
+		teacher_ui.detail_card("Naka-archive ang klase", "Ibalik muna ang klase upang gumawa ng laro.")
 		return
-	label("Gumawa ng hiwalay na laro", 31)
+	body.add_child(shell.home_text("Gumawa ng hiwalay na laro", 20, Color("443354"), 600))
+	var choices := HFlowContainer.new()
+	choices.add_theme_constant_override("h_separation", 8)
+	choices.add_theme_constant_override("v_separation", 8)
+	body.add_child(choices)
 	for mode in activity_ui.NAMES:
-		button("+ " + str(activity_ui.NAMES[mode]), func(): new_game(mode), true)
-	for draft in data.get("drafts", []):
-		if draft.content.get("kind", "lesson") != "game":
-			continue
-		card(draft.content.title, "Naibahagi na" if draft.published else "Pribadong draft", func(): edit_draft(draft), "Silipin" if draft.published else "I-edit")
+		var choice := button(str(activity_ui.NAMES[mode]), new_game.bind(mode), true, choices)
+		UiIcon.button(choice, UiIcon.ADD)
+		choice.custom_minimum_size = Vector2(136, 48)
+		choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var game_drafts: Array = data.get("drafts", []).filter(func(draft): return draft.content.get("kind", "lesson") == "game")
+	if not game_drafts.is_empty():
+		aralin_section("Mga laro ng klase")
+	for draft in game_drafts:
+		var game: VBoxContainer = teacher_ui.detail_card(draft.content.title, "Naibahagi na" if draft.published else "Pribadong draft")
+		button("Silipin" if draft.published else "I-edit", edit_draft.bind(draft), true, game)
 		if draft.published:
 			button("Kopyahin sa bagong game draft", func():
 				editor = {"id":_uuid(),"version":0,"published":false,"content":draft.content.duplicate(true)}
 				dirty = true
 				route = "editor"
-				render(), true)
+				render(), true, game)
 
 func new_game(mode: String) -> void:
 	editor = {"id":_uuid(),"version":0,"published":false,"content":{"kind":"game","schema_version":2,"title":activity_ui.NAMES[mode],"description":"","pages":[],"glossary":[],"questions":[],"activities":[]}}
-	activity_editor.activity = {"id":"game-"+_uuid().substr(0,8),"mode":mode,"title":activity_ui.NAMES[mode],"instructions":"Basahin at kumpirmahin ang sagot.","items":[activity_editor.new_item(mode)]}
+	activity_editor.activity = {"id":"game-"+_uuid().substr(0,8),"mode":mode,"title":activity_ui.NAMES[mode],"instructions":activity_ui.SPOKEN_INSTRUCTIONS if mode == "spoken_answer" else "Basahin at kumpirmahin ang sagot.","items":[activity_editor.new_item(mode)]}
 	activity_editor.item_index = 0
 	dirty = true
 	route = "activity_editor"
@@ -2432,8 +2925,10 @@ func _clear_teacher_cache() -> void:
 
 func _teacher_key() -> String:
 	var key := str(selected_class.get("id", "")) + ":" + route
-	if route in ["reports", "report_detail"] and report.has("lesson"):
-		key += ":" + str(report.lesson.get("id", ""))
+	if route in ["reports", "report_detail"] and _report_is_activity():
+		key += ":" + str(_teacher_report_request.get("lesson_id", report.get("lesson", {}).get("id", "")))
+		if route == "report_detail":
+			key += ":" + str(report.get("selected_student", {}).get("id", ""))
 	return key
 
 func _teacher_classes_payload() -> Dictionary:
@@ -2443,7 +2938,7 @@ func _teacher_use_cached() -> void:
 	var cached: Dictionary = teacher_data.peek(_teacher_classes_payload())
 	if not cached.is_empty():
 		classes = cached.get("classes", [])
-	if route in ["profile", "teacher_guide", "classes", "class_create"]:
+	if route in ["profile", "workspace_settings", "teacher_guide", "classes", "class_create"]:
 		loading = route == "classes" and classes.is_empty() and cached.is_empty()
 		return
 	if not selected_class.is_empty():
@@ -2493,11 +2988,23 @@ func _build_teacher_toolbar() -> void:
 	_teacher_read_status.add_theme_font_size_override("font_size", 14)
 	_teacher_read_status.add_theme_color_override("font_color", Color("626953"))
 	_teacher_toolbar.add_child(_teacher_read_status)
+
+func _configure_teacher_refresh_button() -> void:
+	var utility: bool = _teacher_home() or route in ["classes", "lessons", "teacher_lesson", "reports", "report_detail"] or route in teacher_ui.DETAIL_ROUTES
+	if is_instance_valid(_teacher_refresh_button):
+		if bool(_teacher_refresh_button.get_meta("compact_utility", false)) == utility:
+			return
+		_teacher_toolbar.remove_child(_teacher_refresh_button)
+		_teacher_refresh_button.queue_free()
 	_teacher_refresh_button = shell.home_button("I-refresh", _teacher_manual_refresh)
+	UiIcon.button(_teacher_refresh_button, UiIcon.RETRY, 18)
 	_teacher_refresh_button.name = "TeacherRefresh"
+	_teacher_refresh_button.set_meta("compact_utility", utility)
 	_teacher_refresh_button.set_meta("wrap_text", false)
 	_teacher_refresh_button.autowrap_mode = TextServer.AUTOWRAP_OFF
-	_teacher_refresh_button.custom_minimum_size = Vector2(130, 48)
+	_teacher_refresh_button.custom_minimum_size = Vector2(96, 48)
+	if utility:
+		_style_teacher_home_utility(_teacher_refresh_button)
 	_teacher_refresh_button.accessibility_name = "I-refresh ang pinakabagong tala"
 	_teacher_toolbar.add_child(_teacher_refresh_button)
 
@@ -2505,9 +3012,13 @@ func _update_teacher_read_status() -> void:
 	if not is_instance_valid(_teacher_read_status):
 		return
 	_teacher_read_status.text = _teacher_refresh_error
+	if _teacher_read_status.get_parent() != _teacher_toolbar:
+		_teacher_read_status.visible = _teacher_toolbar.visible and not _teacher_refresh_error.is_empty() and not (not error_message.is_empty() and data.is_empty())
 	if is_instance_valid(shell) and not shell.header.visible:
 		_teacher_read_status.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN if _teacher_read_status.text.is_empty() else Control.SIZE_EXPAND_FILL
-	_teacher_refresh_button.text = "Subukan muli" if not _teacher_refresh_error.is_empty() else "I-refresh"
+	var retry := not _teacher_refresh_error.is_empty()
+	_teacher_refresh_button.text = "Subukan muli" if retry else "I-refresh"
+	_teacher_refresh_button.accessibility_name = "Subukan muli ang pagkuha ng tala" if retry else "I-refresh ang pinakabagong tala"
 	_teacher_refresh_button.disabled = busy
 	_update_workspace_progress()
 
@@ -2534,7 +3045,20 @@ func _teacher_read(payload: Dictionary, force := false) -> Dictionary:
 	return result
 
 func _teacher_transport(payload: Dictionary) -> Dictionary:
-	return await Backend.account(payload) if payload.action == "classes" else await Backend.learning(payload)
+	if payload.action == "classes":
+		return await Backend.account(payload)
+	var response := await Backend.learning(payload)
+	if payload.action != "report" or payload.has("lesson_id") or response.get("error", {}).get("code") != "invalid_id":
+		return response
+	# Older learning APIs require a lesson ID. Use the published list from the authorized workspace read.
+	var workspace: Dictionary = teacher_data.peek({"action":"workspace", "class_id":payload.class_id})
+	if not workspace.has("lessons"):
+		return response
+	var publications: Array[Dictionary] = []
+	for lesson_item in workspace.lessons:
+		publications.append({"id":lesson_item.id, "title":lesson_item.content.title})
+	publications.sort_custom(func(a: Dictionary, b: Dictionary): return a.title.naturalnocasecmp_to(b.title) < 0)
+	return {"publications":publications, "overview_unavailable":true}
 
 func _refresh_teacher() -> void:
 	var current := generation
@@ -2542,7 +3066,7 @@ func _refresh_teacher() -> void:
 	var class_id := str(selected_class.get("id", ""))
 	var force := _teacher_force
 	_teacher_force = false
-	if view in ["profile", "teacher_guide"]:
+	if view in ["profile", "workspace_settings", "teacher_guide"]:
 		loading = false
 		if _teacher_view_key != _teacher_key():
 			render()

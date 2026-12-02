@@ -21,22 +21,22 @@ func run() -> void:
 	ws.selected_class = {"id":"fictional-local-class","name":"Fictional Grade 6","active":false,"code":"BUKAS6"}
 	var quiz := {"id":"quiz","complete":true,"score":1,"total":1}
 	var activities := [
-		{"id":"quiz","mode":"multiple_choice","kind":"assessment","complete":true,"score":1,"answers":[{}]},
-		{"mode":"matching","kind":"assessment","complete":true,"score":1,"answers":[{"total":4}]},
+		{"id":"quiz","activity_id":"choice","mode":"multiple_choice","kind":"assessment","complete":true,"score":1,"answers":[{}]},
+		{"id":"matching-attempt","activity_id":"matching","mode":"matching","kind":"assessment","complete":true,"score":1,"answers":[{"total":4}]},
 		{"mode":"matching","kind":"practice","complete":true,"score":null},
 		{"mode":"typing","kind":"assessment","complete":false,"score":null}
 	]
 	var rows := [{"attempt":quiz,"activity_attempts":activities},{"attempt":{"complete":true,"score":0,"total":2}}]
-	check(ws.report_accuracy(rows, "") == "42% mula sa 3 pagtataya", "average counts distinct graded attempts, including zero")
-	check(ws.report_accuracy(rows, "matching") == "25% mula sa 1 pagtataya", "matching uses possible points for each answer")
-	check(ws.report_accuracy(rows, "multiple_choice") == "50% mula sa 2 pagtataya", "Pili-salita includes legacy scores once")
+	check(ws.report_accuracy(rows, "") == "Karaniwang tamang sagot · 42% mula sa 3 pagtataya", "average counts distinct graded attempts, including zero")
+	check(ws.report_accuracy(rows, "matching") == "Karaniwang tamang sagot · 25% mula sa 1 pagtataya", "matching uses possible points for each answer")
+	check(ws.report_accuracy(rows, "multiple_choice") == "Karaniwang tamang sagot · 50% mula sa 2 pagtataya", "Pili-salita includes legacy scores once")
 	check(ws.report_accuracy(rows, "typing").begins_with("Wala pang"), "unfinished attempts have no average")
 	ws.report = {"lesson":{"content":{"title":"Ulat","questions":[{}]}},"students":[{"first_name":"Maya","last_name":"Demo","reading":null,"attempt":quiz}]}
 	ws.route = "reports"
 	ws.render()
 	var visible_average := false
 	for report_label in ws.body.find_children("*", "Label", true, false):
-		if report_label.text == "100% mula sa 1 pagtataya":
+		if report_label.text == "Karaniwang tamang sagot · 100% mula sa 1 pagtataya":
 			visible_average = true
 	check(visible_average, "teacher report renders the average for the selected lesson")
 	ws.report = {}
@@ -63,7 +63,7 @@ func run() -> void:
 	check(ws.lifecycle_pending.is_empty(),"sign-out clears pending lifecycle state")
 	check(ws.activity_ui.record.is_empty() and ws.activity_ui.activity.is_empty(),"sign-out clears private activity state")
 	check(ws.activity_editor.activity.is_empty(),"sign-out clears private author state")
-	ws.route = "profile"
+	ws.route = "workspace_settings"
 	ws.render()
 	var exits: Array = []
 	ws.signed_out.connect(func(): exits.append(true))
@@ -71,13 +71,13 @@ func run() -> void:
 	for target in ws.target_buttons:
 		if target.text == "Mag-sign out":
 			profile_exit = target
-	check(is_instance_valid(profile_exit), "teacher profile offers sign-out")
+	check(is_instance_valid(profile_exit), "teacher settings offer sign-out")
 	if is_instance_valid(profile_exit):
 		profile_exit.pressed.emit()
 		check(notices.active.get("cancel_text") == "Manatili rito" and exits.is_empty(), "teacher can stay signed in")
 		notices._close(false)
 		await process_frame
-		check(ws.route == "profile" and exits.is_empty(), "cancel keeps the teacher on the profile")
+		check(ws.route == "workspace_settings" and exits.is_empty(), "cancel keeps the teacher in settings")
 		profile_exit.pressed.emit()
 		notices._close(true)
 		await process_frame

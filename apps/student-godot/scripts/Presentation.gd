@@ -8,11 +8,32 @@ const REVIEW := Color("79521b")
 const REVIEW_FILL := Color("fff2d9")
 const NEUTRAL := Color("554c60")
 const NEUTRAL_FILL := Color("f2eef5")
-const CORRECT_TITLE := "✓ Tamang sagot"
-const REVIEW_TITLE := "↻ Balikan natin ang paliwanag"
-const PRACTICE_TITLE := "○ Pagsasanay · walang marka"
-const TIMEOUT_TITLE := "↻ Naubos ang oras bago maipasa ang sagot"
+const CORRECT_TITLE := "Tamang sagot"
+const REVIEW_TITLE := "Balikan natin ang paliwanag"
+const PRACTICE_TITLE := "Pagsasanay · walang marka"
+const TIMEOUT_TITLE := "Naubos ang oras bago maipasa ang sagot"
 var _elapsed := 0.0
+var _test_display_density := 0.0
+
+func uses_android_sizing() -> bool:
+	return OS.has_feature("android") or _test_display_density > 0.0
+
+func display_density() -> float:
+	if _test_display_density > 0.0:
+		return _test_display_density
+	if not OS.has_feature("android"):
+		return 1.0
+	if Engine.has_singleton("AndroidRuntime"):
+		var activity = Engine.get_singleton("AndroidRuntime").getActivity()
+		if activity:
+			var typed_value := JavaClassWrapper.wrap("android.util.TypedValue")
+			var metrics = activity.getResources().getDisplayMetrics()
+			return maxf(float(typed_value.applyDimension(typed_value.COMPLEX_UNIT_DIP, 1.0, metrics)), 0.75)
+	return maxf(DisplayServer.screen_get_dpi() / 160.0, 0.75)
+
+func display_unit(target: Control) -> float:
+	var transform := target.get_viewport().get_stretch_transform() * target.get_global_transform_with_canvas()
+	return display_density() / maxf(absf(transform.get_scale().y), 0.01)
 
 func style_caret(field: Control, teacher: bool) -> void:
 	field.add_theme_color_override("caret_color", Color("39734b") if teacher else Color("6741a5"))
@@ -107,13 +128,43 @@ func _apply(id: int) -> void:
 			if not is_equal_approx(target.custom_minimum_size.x, minimum_width):
 				target.custom_minimum_size.x = minimum_width
 
+func style_student_scrollbar(bar: VScrollBar, width := 6) -> void:
+	var track := StyleBoxFlat.new()
+	track.bg_color = Color.TRANSPARENT
+	track.content_margin_left = width * 0.5
+	track.content_margin_right = width * 0.5
+	bar.add_theme_stylebox_override("scroll", track)
+	var focused_track := track.duplicate() as StyleBoxFlat
+	focused_track.bg_color = Color("d9c5eb")
+	focused_track.set_corner_radius_all(6)
+	bar.add_theme_stylebox_override("scroll_focus", focused_track)
+	var thumb := _student_range_box(Color("8058b1"), 6)
+	bar.add_theme_stylebox_override("grabber", thumb)
+	bar.add_theme_stylebox_override("grabber_highlight", thumb)
+	bar.add_theme_stylebox_override("grabber_pressed", _student_range_box(Color("512788"), 6))
+
+func style_student_slider(slider: HSlider) -> void:
+	var track := _student_range_box(Color("d9c5eb"), 4)
+	track.content_margin_top = 4
+	track.content_margin_bottom = 4
+	slider.add_theme_stylebox_override("slider", track)
+	slider.add_theme_stylebox_override("grabber_area", _student_range_box(Color("8058b1"), 4))
+	slider.add_theme_stylebox_override("grabber_area_highlight", _student_range_box(Color("693ab1"), 4))
+
+func _student_range_box(color: Color, radius: int) -> StyleBoxFlat:
+	var box := StyleBoxFlat.new()
+	box.bg_color = color
+	box.set_corner_radius_all(radius)
+	return box
+
 func style_setting_switch(control: CheckButton, teacher: bool) -> void:
 	var accent := Color("39734b") if teacher else Color("6741a5")
 	var ink_color := Color("345637") if teacher else Color("44354e")
-	control.add_theme_icon_override("checked", preload("res://assets/workspace/switch-on.svg"))
-	control.add_theme_icon_override("unchecked", preload("res://assets/workspace/switch-off.svg"))
-	control.add_theme_color_override("button_checked_color", accent)
-	control.add_theme_color_override("button_unchecked_color", Color("62735d") if teacher else Color("786980"))
+	if not teacher:
+		control.add_theme_icon_override("checked", preload("res://assets/ui-icons/switch-on-student.png"))
+		control.add_theme_icon_override("unchecked", preload("res://assets/ui-icons/switch-off-student.png"))
+	control.add_theme_color_override("button_checked_color", Color.WHITE)
+	control.add_theme_color_override("button_unchecked_color", Color.WHITE)
 	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
 		control.add_theme_color_override(state, ink_color)
 	var focus := StyleBoxFlat.new()
@@ -131,7 +182,10 @@ func feedback_title(answer: Dictionary, with_symbol := true) -> String:
 		title = PRACTICE_TITLE
 	else:
 		title = CORRECT_TITLE if answer.correct else REVIEW_TITLE
-	return title if with_symbol else title.substr(2)
+	if not with_symbol:
+		return title
+	var symbol: String = {"correct": "✓", "review": "↻", "neutral": "○"}[feedback_kind(answer)]
+	return symbol + " " + title
 
 func feedback_kind(answer: Dictionary) -> String:
 	if answer.get("timeout", false):

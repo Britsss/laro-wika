@@ -14,7 +14,7 @@ Run commands from `prototype/`. Keep credentials in ignored `.local/` files and 
 
 1. Inspect current project identity, migrations/functions and disposable-data boundaries. Inspect `.local/hosted-native-run.json` and its existing report without deleting or replaying that earlier journey. Use only fictional records in the new run.
 2. Privately supply Management API access in `.local/deployment.env`, or inspect Auth settings in the dashboard. Run `pnpm auth:inspect`. Missing access writes a timestamped blocked report; it does not silently reuse a previous pass.
-3. Review settings before `pnpm auth:configure`: confirmation required, eight-digit OTP, 600-second expiry, 60-second resend interval, password minimum 12, and confirmation/recovery templates containing `{{ .Token }}`. Each apply flushes a new timestamped private settings backup before PATCH; a failed backup prevents the update. SMTP credentials are excluded from the patch. Verify SMTP sender/recipient restrictions and actual delivery rather than treating a configured hostname as success.
+3. Review settings before `pnpm auth:configure`: confirmation required, eight-digit OTP, 600-second expiry, 60-second resend interval, password minimum 15 and compromised-password screening on supported plans, and confirmation/recovery templates containing `{{ .Token }}`. Each apply flushes a new timestamped private settings backup before PATCH; a failed backup prevents the update. SMTP credentials are excluded from the patch. Verify SMTP sender/recipient restrictions and actual delivery rather than treating a configured hostname as success.
 4. Use the existing confirmed teacher plus a new, separately controlled teacher inbox. The old signup helper's saved state belongs to the existing teacher; do not overwrite it or request another signup for that already-confirmed account as fresh-signup evidence.
 
 ## Native signup and recovery walkthrough
@@ -23,11 +23,11 @@ Launch `tools/run-godot.ps1` without `-Fixture`. Confirm the public configuratio
 
 | Scenario | Required evidence |
 | --- | --- |
-| Fresh second-teacher signup | No Home access before confirmation; inbox receives an eight-digit code; valid code creates the correct teacher profile exactly once. |
+| Fresh second-teacher signup | No Home access before confirmation; inbox receives an eight-digit code; valid code triggers password sign-in, which creates the correct teacher profile exactly once. |
 | Invalid and expired code | Wrong code stays recoverable; a code allowed to expire beyond 600 seconds is rejected; no private workspace opens. |
 | Resend and reuse | Resend is unavailable before 60 seconds; a later resend delivers mail; a consumed code cannot verify again. Respect provider limits; do not loop sends. |
 | Recovery | Existing teacher receives a recovery code; wrong/expired/consumed codes fail; valid recovery opens password replacement without an ordinary application session. |
-| Replacement password | Old password fails, new password signs in, successful reset returns to login, and recovery credentials clear. Record old access-token and refresh-token results separately; do not assume global logout instantly invalidates every issued JWT. |
+| Replacement password | Old password fails, new password signs in, successful reset returns to login, and recovery credentials clear. Record old access-token and refresh-token results separately. Teacher private data must reject a JWT whose Auth session has been revoked. |
 | Cancellation and errors | Leaving verification/recovery clears codes, password fields and recovery credentials; late responses cannot reopen a signed-out session; interrupted requests produce recoverable feedback. |
 | Desktop reopening | Closing and reopening requires sign-in. Android persistence is a separate gate. |
 

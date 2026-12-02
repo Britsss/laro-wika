@@ -143,7 +143,7 @@ func run() -> void:
 	var item: Dictionary = ws.data.lessons.filter(func(l):return l.id==authored_id)[0]
 	ws.navigate(1)
 	var locked_row: Button = ws.find_child("HomeLesson3", true, false)
-	check(is_instance_valid(locked_row) and "Naka-lock" in locked_row.accessibility_name and "Ang liham ni Lolo" in locked_row.accessibility_name, "locked row names the prerequisite")
+	check(is_instance_valid(locked_row) and "Tapusin muna" in locked_row.accessibility_name and "Ang liham ni Lolo" in locked_row.accessibility_name, "locked row names the prerequisite")
 	ws.open_lesson(item,true)
 	check(ws.route == "lessons","locked lesson cannot open")
 	for predecessor in ws.data.lessons:
@@ -196,7 +196,7 @@ func run() -> void:
 	ws.navigate(3)
 	await settle()
 	await capture("progress-480")
-	check(find_label_text(ws.body,"1 bituin · 40 XP"),"progress includes three readings and one scored assessment")
+	check(find_label_text(ws.body,"40 XP · 1 bituin"),"progress includes three readings and one scored assessment")
 	check(find_label_text(ws.body,"90% pataas") and find_label_text(ws.body,"70%") and find_label_text(ws.body,"10 XP sa unang"),"progress explains the star thresholds and XP award")
 	# Known connection loss keeps the same immutable write for reconciliation.
 	var read_only: Dictionary = ws.data.lessons.filter(func(l):return l.id==read_id)[0]
@@ -299,9 +299,9 @@ func run() -> void:
 	backend.profile.display_name = "Napakahabang Pangalan ng Gurong Gumagabay sa Pagkatuto"
 	ws.render()
 	await capture("long-name-480")
-	var heading: Control = ws.shell.desk_heading
-	var name_labels := heading.find_children("*", "Label", true, false).filter(func(text): return text.text == backend.profile.display_name)
-	check(name_labels.size() == 1 and heading.get_global_rect().encloses(name_labels[0].get_global_rect()), "long header grows to fit the visible name")
+	var page := ws.find_child("TeacherHomePage", true, false) as Control
+	var name_labels := page.find_children("*", "Label", true, false).filter(func(text): return text.text == backend.profile.display_name)
+	check(name_labels.size() == 1 and page.get_global_rect().encloses(name_labels[0].get_global_rect()), "long header grows to fit the visible name")
 	ws.navigate(4)
 	await settle()
 	await capture("teacher-profile-480")

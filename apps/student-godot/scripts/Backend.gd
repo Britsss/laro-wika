@@ -13,6 +13,9 @@ var profile: Dictionary = {}
 var classroom: Dictionary = {}
 var fixture_mode := false
 var _generation := 0
+const NEW_PASSWORD_MIN_CHARACTERS := 15
+const NEW_PASSWORD_MAX_BYTES := 72
+const NEW_PASSWORD_HINT := "Hindi bababa sa 15 karakter. Hanggang 72 byte; mas maikli ang puwedeng ilagay kung may emoji."
 var recovery_token := ""
 var refresh_token := ""
 var expires_at := 0
@@ -175,6 +178,9 @@ func refresh_session(force := false) -> Dictionary:
 	refresh_finished.emit(response)
 	return response
 
+static func new_password_valid(password: String) -> bool:
+	return password.length() >= NEW_PASSWORD_MIN_CHARACTERS and password.to_utf8_buffer().size() <= NEW_PASSWORD_MAX_BYTES
+
 func configured() -> bool:
 	if base_url.begins_with("http://127.0.0.1:"):
 		return not publishable_key.is_empty()
@@ -249,6 +255,8 @@ func _transport(path: String, body: Dictionary, authenticated := true, credentia
 		return {"error": {"code": "cancelled", "message": "Kinansela ang kahilingan."}}
 	if response[0] != HTTPRequest.RESULT_SUCCESS:
 		return {"error": {"code": "unconfirmed", "message": "Walang kumpirmasyon mula sa server. Suriin ang koneksiyon bago subukan muli."}}
+	if response[1] == 204:
+		return {}
 	var parsed: Variant = JSON.parse_string(response[3].get_string_from_utf8())
 	if not parsed is Dictionary:
 		return {"error": {"code": "response", "message": "Hindi mabasa ang tugon. Subukan muli."}}
@@ -264,9 +272,13 @@ func _http_error(path: String, status: int, parsed: Dictionary) -> Dictionary:
 	if message.to_lower().contains("api key") or code.to_lower() in ["invalid_api_key", "invalidapikey"]:
 		message = "Hindi makakonekta ang app sa serbisyo ng account. Ipasuri ang configuration sa tagapangasiwa."
 	elif status == 429:
+		if code == "request_failed":
+			code = "rate_limited"
 		message = "Napakaraming kahilingan. Maghintay bago subukan muli."
 	elif path.contains("grant_type=refresh_token") and status in [400, 401, 403]:
 		code = "session_invalid"
+	elif code == "weak_password":
+		message = "Pumili ng ibang password. Masyadong madaling hulaan ang password na ito."
 	elif path == "/auth/v1/recover":
 		message = "Hindi makumpirma ang pagpapadala ng reset code. Subukan muli mamaya."
 	elif message.is_empty():
@@ -285,6 +297,7 @@ func login_student(username: String, password: String) -> Dictionary:
 
 func login_teacher(email: String, password: String) -> Dictionary:
 	clear_session()
+	var generation := _generation
 	var response := await _request("/auth/v1/token?grant_type=password", {"email": email.strip_edges(), "password": password}, false)
 	if response.has("error"):
 		return response
@@ -294,11 +307,17 @@ func login_teacher(email: String, password: String) -> Dictionary:
 	var user: Dictionary = response.get("user", {})
 	var display_name := str(user.get("user_metadata", {}).get("display_name", email.get_slice("@", 0)))
 	var onboarding := await account({"action": "onboard_teacher", "display_name": display_name})
+	if onboarding.get("error", {}).get("code") == "cancelled":
+		return onboarding
+	if generation != _generation:
+		return {"error": {"code": "cancelled"}}
 	if onboarding.has("error"):
 		clear_session()
 		onboarding.error.message = "Hindi mabuksan ang profile ng guro. Subukan muli mamaya."
 		return onboarding
 	var me := await load_profile()
+	if generation != _generation:
+		return {"error": {"code": "cancelled"}}
 	if me.has("error"):
 		clear_session()
 		me.error.message = "Hindi mabuksan ang profile ng guro. Subukan muli mamaya."
@@ -327,7 +346,21 @@ func load_profile() -> Dictionary:
 	return response
 
 func account(body: Dictionary) -> Dictionary:
-	return await _request("/functions/v1/account-api", body)
+	var result := await _request("/functions/v1/account-api", body)
+	if body.get("action") == "update_student_avatar" and result.has("error"):
+		var code := str(result.error.get("code", ""))
+		result.error.message = {
+			"not_allowed": "Hindi mapalitan ang avatar gamit ang account na ito. Humingi ng tulong sa guro.",
+			"avatar_id": "Pumili ng avatar mula sa listahan.",
+			"operation_conflict": "Hindi tugma ang kahilingan. Subukang i-save muli ang avatar.",
+			"unknown_action": "Hindi pa handa ang serbisyo sa pagpapalit ng avatar. Subukan muli mamaya.",
+		}.get(code, "Hindi ma-save ang avatar. Subukan muli mamaya.")
+	return result
+
+func confirm_student_avatar(avatar: String) -> void:
+	profile.avatar_id = avatar
+	if offline_store != null:
+		offline_store.enroll(profile, classroom)
 
 func learning(body: Dictionary) -> Dictionary:
 	if offline_store == null or role != "student":
@@ -393,23 +426,19 @@ func change_password(current: String, replacement: String) -> Dictionary:
 
 func teacher_signup(name: String, email: String, password: String) -> Dictionary:
 	var response := await _request("/auth/v1/signup", {"email": email, "password": password, "data": {"display_name": name}}, false)
-	return _teacher_signup_result(response)
-
-func _teacher_signup_result(response: Dictionary) -> Dictionary:
-	if response.has("error"):
-		return response
-	# GoTrue can return an obfuscated existing user with no identities, even on HTTP 200.
-	# Raw REST returns the user directly; wrapped adapters may return it under `user`.
-	var user: Variant = response.get("user", response)
-	if user is Dictionary and user.get("identities") is Array and user.identities.is_empty():
-		return {"error": {"code": "user_already_exists", "message": "May account na sa email na ito. Mag-sign in o i-reset ang password."}}
+	if response.get("error", {}).get("code") in ["user_already_exists", "email_exists"]:
+		return {}
 	return response
 
 func teacher_send_code(email: String, recovery: bool) -> Dictionary:
-	return await _request("/auth/v1/recover" if recovery else "/auth/v1/resend", {"email": email, "type": "signup"}, false)
+	var body := {"email": email} if recovery else {"email": email, "type": "signup"}
+	var response := await _request("/auth/v1/recover" if recovery else "/auth/v1/resend", body, false)
+	if response.get("error", {}).get("code") in ["user_not_found", "user_already_exists", "email_exists"]:
+		return {}
+	return response
 
-func teacher_verify(email: String, code: String, recovery: bool, display_name: String) -> Dictionary:
-	var response := await _request("/auth/v1/verify", {"email": email, "token": code, "type": "recovery" if recovery else "email"}, false)
+func teacher_verify(email: String, code: String, recovery: bool) -> Dictionary:
+	var response := await _request("/auth/v1/verify", {"email": email, "token": code, "type": "recovery" if recovery else "signup"}, false)
 	if response.has("error"):
 		return response
 	var access := str(response.get("access_token", ""))
@@ -417,26 +446,23 @@ func teacher_verify(email: String, code: String, recovery: bool, display_name: S
 		return {"error": {"message": "Walang verification session. Magpadala muli ng code."}}
 	if recovery:
 		recovery_token = access
-		return {"verified": true}
-	var accepted := _accept_session(response)
-	if accepted.has("error"):
-		return accepted
-	var verified_name := display_name
-	if verified_name.is_empty():
-		verified_name = str(response.get("user", {}).get("user_metadata", {}).get("display_name", email.get_slice("@", 0)))
-	var enrolled := await account({"action": "onboard_teacher", "display_name": verified_name})
-	if enrolled.has("error"):
-		clear_session()
-		return enrolled
-	return await load_profile()
+	else:
+		await _request("/auth/v1/logout?scope=local", {}, true, access)
+	return {"verified": true}
 
 func teacher_reset(password: String) -> Dictionary:
 	if recovery_token.is_empty():
 		return {"error": {"message": "Patunayan muli ang reset code."}}
-	var response := await _request("/auth/v1/user", {"password": password}, true, recovery_token)
-	if not response.has("error"):
-		await _request("/auth/v1/logout?scope=global", {}, true, recovery_token)
+	var credential := recovery_token
+	var response := await _request("/auth/v1/user", {"password": password}, true, credential)
+	var code := str(response.get("error", {}).get("code", ""))
+	if code in ["unconfirmed", "response"]:
 		recovery_token = ""
+		return {"error": {"code": "reset_unconfirmed"}}
+	if response.has("error"):
+		return response
+	recovery_token = ""
+	await _request("/auth/v1/logout?scope=global", {}, true, credential)
 	return response
 
 func logout() -> void:
