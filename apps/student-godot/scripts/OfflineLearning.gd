@@ -7,6 +7,7 @@ const ACTIVITY_STATES := {"submit_activity":"active", "advance_activity":"feedba
 const CONTROL_STATES := {"advance_activity":"active", "pause_activity":"paused", "resume_activity":"active"}
 const CLASS_CHANGED := "Nagbago ang klase. Hindi ipapadala sa bagong klase ang dating gawain."
 const SYNC_CONFLICT := "May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server."
+const LESSON_ARCHIVED := "May nakabinbing gawain sa naka-archive na aralin. Magsi-sync ito kapag ibinalik ang aralin."
 const WAITING := "Naka-save sa device · makukuha ang resulta pagkatapos mag-sync."
 var vault: Object
 var partition := ""
@@ -18,6 +19,7 @@ var download_error := ""
 var online_data: Dictionary = {}
 var _synced_achievements: Dictionary = {}
 var active := true
+var workspace_checked_at := -1
 
 func decode(raw: String) -> Variant:
 	var parser := JSON.new()
@@ -58,12 +60,16 @@ func commit(next: Dictionary) -> bool:
 func enroll(profile: Dictionary, classroom: Dictionary) -> bool:
 	var next := state.duplicate(true)
 	if not next["class"].is_empty() and next["class"].get("id") != classroom.get("id"):
+		workspace_checked_at = -1
+		online_data = {}
 		next.workspace = {}
 		_synced_achievements.clear()
 		next.downloads = {}
 		for entry in next.queue:
 			entry.conflict = true
 			entry.class_changed = true
+			entry.erase("archived")
+		next.conflicts.erase(LESSON_ARCHIVED)
 		next.conflicts.append(CLASS_CHANGED)
 	# Never persist credentials or a teacher/roster profile.
 	next.profile = {}
@@ -83,7 +89,16 @@ func pending_count() -> int:
 	return state.get("queue", []).size()
 
 func waiting_count() -> int:
-	return state.queue.filter(func(entry): return not entry.get("conflict", false)).size()
+	return state.queue.filter(func(entry): return not entry.get("conflict", false) and not entry.get("archived", false)).size()
+
+func needs_download() -> bool:
+	if not download_error.is_empty():
+		return true
+	for item in state.workspace.get("lessons", []):
+		var cached: Dictionary = state.downloads.get(item.id, {})
+		if cached.get("status") != "ready" or not matches_revision(cached, item):
+			return true
+	return false
 
 func has_pending_voice(attempt_id: String) -> bool:
 	var confirmed_id: String = state.bindings.get(attempt_id, attempt_id)
@@ -129,7 +144,7 @@ func view() -> Dictionary:
 			lessons.append(unavailable)
 	data.lessons = lessons
 	for entry in state.queue:
-		if not entry.get("conflict", false):
+		if not entry.get("conflict", false) and not entry.get("archived", false):
 			reduce(data, entry.body)
 	return data
 
@@ -195,17 +210,12 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 	var collection := "activity_attempts" if not activity.is_empty() else "attempts"
 	var row := find_record(data, collection, body.lesson_id, body.get("activity_id", ""))
 	if action == "start_activity":
-		var practice: bool = body.get("practice", false) or Progression.practice_only(activity)
+		var practice: bool = body.get("practice", false) or activity.mode in ["flashcard", "typing"]
 		row = find_record(data, collection, body.lesson_id, body.activity_id, "assessment")
-		if offline and not practice and activity.mode == "time_attack" and not row.get("complete", false):
-			return failure("timed_online_required", "Kailangan ng internet para sa unang pagtataya sa Oras-salita.")
 		if practice:
-			var first: Dictionary = find_record(data, "attempts", body.lesson_id) if activity.get("legacy", false) else row
-			if (activity.get("legacy", false) or not Progression.practice_only(activity)) and (not first.get("complete", false) or first.get("pending_sync", false)):
-				return failure("not_ready", "Kumpirmahin muna ang unang pagtataya bago magsanay muli.")
 			row = {}
 			for candidate in data.get(collection, []):
-				if candidate.lesson_id == body.lesson_id and candidate.activity_id == body.activity_id and candidate.kind == "practice" and not candidate.complete and int(candidate.get("lesson_revision", 1)) == int(lesson.get("lesson_revision", 1)):
+				if candidate.lesson_id == body.lesson_id and candidate.activity_id == body.activity_id and candidate.kind == "practice" and not candidate.complete:
 					row = candidate
 					break
 	if body.has("attempt_id"):
@@ -216,7 +226,7 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 		if row.is_empty():
 			row = {"id":body.get("local_id", body.operation_id),"lesson_id":body.lesson_id,"answers":[],"complete":false,"score":null,"total":lesson.content.get("questions", []).size(),"state":"active"}
 			if not activity.is_empty():
-				row.merge({"activity_id":activity.id,"mode":activity.mode,"kind":"practice" if body.get("practice", false) or Progression.practice_only(activity) else "assessment","lesson_revision":lesson.get("lesson_revision", 1),"total":activity.items.size(),"deadline":null,"remaining_ms":0}, true)
+				row.merge({"activity_id":activity.id,"mode":activity.mode,"kind":"practice" if body.get("practice", false) or activity.mode in ["flashcard", "typing"] else "assessment","total":activity.items.size(),"deadline":null,"remaining_ms":0}, true)
 			data.get_or_add(collection, []).append(row)
 		# Do not mark an already confirmed complete record pending merely by opening it.
 		if not row.complete:
@@ -235,9 +245,9 @@ func reduce(data: Dictionary, body: Dictionary) -> Dictionary:
 			row.answers.append({"choice":body.choice,"pending_sync":true})
 		else:
 			var answer := {"response":body.response,"pending_sync":true}
-			if activity.mode == "flashcard" and row.kind == "practice":
+			if activity.mode == "flashcard":
 				answer.rating = body.response
-				answer.meaning = activity.items[int(body.index)].get("meaning", "")
+				answer.meaning = activity.items[int(body.index)].meaning
 			row.answers.append(answer)
 		row.complete = row.answers.size() == int(row.total)
 		row.state = "complete" if row.complete else "feedback"
@@ -259,6 +269,12 @@ func queue_write(body: Dictionary) -> Dictionary:
 	var copy := body.duplicate(true)
 	if copy.action in ["start_activity", "start_attempt"]:
 		copy.local_id = copy.operation_id
+	if copy.action == "start_activity":
+		for lesson in data.lessons:
+			if lesson.id == copy.lesson_id:
+				for a in lesson.content.get("activities", []):
+					if a.id == copy.activity_id and a.mode == "time_attack" and offline:
+						copy.practice = true
 	var result := reduce(data, copy)
 	if result.has("error"):
 		return result
@@ -291,6 +307,8 @@ func retry_conflicts() -> bool:
 	if not changed:
 		return true
 	next.conflicts = [CLASS_CHANGED] if class_changed else []
+	if LESSON_ARCHIVED in state.conflicts:
+		next.conflicts.append(LESSON_ARCHIVED)
 	return commit(next)
 
 func reconcile_conflict(send: Callable, wire: Dictionary, rejected: Dictionary) -> Dictionary:
@@ -322,7 +340,7 @@ func _synchronize(send: Callable) -> Dictionary:
 	while not state.queue.is_empty():
 		var queue_index := -1
 		for i in range(state.queue.size()):
-			if not state.queue[i].get("conflict", false):
+			if not state.queue[i].get("conflict", false) and not state.queue[i].get("archived", false):
 				queue_index = i
 				break
 		if queue_index < 0:
@@ -344,6 +362,19 @@ func _synchronize(send: Callable) -> Dictionary:
 		var result: Dictionary = status_result.result if status_result.get("confirmed", false) else await send.call(entry.wire)
 		if result.get("error", {}).get("code") == "operation_conflict":
 			result = await reconcile_conflict(send, entry.wire, result)
+		if result.get("error", {}).get("code") == "lesson_archived":
+			var parked := state.duplicate(true)
+			for i in range(queue_index, parked.queue.size()):
+				var item: Dictionary = parked.queue[i]
+				if item.body.lesson_id == entry.body.lesson_id and not item.get("conflict", false):
+					item.archived = true
+					results[item.body.operation_id] = result
+			if LESSON_ARCHIVED not in parked.conflicts:
+				parked.conflicts.append(LESSON_ARCHIVED)
+			if not commit(parked):
+				return failure("offline_storage", download_error)
+			workspace_checked_at = -1
+			continue
 		if result.has("error"):
 			if result.error.get("code") not in TRANSIENT + ["cancelled", "session_invalid", "session_expired"]:
 				var blocked := state.duplicate(true)
@@ -371,6 +402,7 @@ func _synchronize(send: Callable) -> Dictionary:
 			if not record.is_empty():
 				next.bindings[local_id] = record.id
 		# Keep the last confirmed snapshot current even when a later queued write fails.
+		var summary_changed := _workspace_summary_changed(result)
 		var known_awards: Array = state.workspace.get("achievements", [])
 		var new_awards: Array = result.get("new_achievements", []).filter(
 			func(award): return not known_awards.any(func(known): return known.achievement_id == award.achievement_id))
@@ -381,9 +413,25 @@ func _synchronize(send: Callable) -> Dictionary:
 			return failure("offline_storage", download_error)
 		for award in new_awards:
 			_synced_achievements[award.achievement_id] = award.duplicate(true)
+		if summary_changed:
+			workspace_checked_at = -1
 	return {"results":results}
 
-func refresh(send: Callable, retry_parked := false) -> Dictionary:
+func _workspace_summary_changed(result: Dictionary) -> bool:
+	if not result.get("new_achievements", []).is_empty():
+		return true
+	var collections := {"reading":"reading", "attempt":"attempts", "activity_attempt":"activity_attempts"}
+	for key in collections:
+		var record: Dictionary = result.get(key, {})
+		if not record.get("complete", false):
+			continue
+		var identity := "id" if key == "activity_attempt" else "lesson_id"
+		var previous: Array = state.workspace.get(collections[key], [])
+		if not previous.any(func(row): return row.get(identity) == record.get(identity) and row.get("complete", false)):
+			return true
+	return false
+
+func refresh(send: Callable, retry_parked := false, reload_workspace := true) -> Dictionary:
 	# Account validation happens in Backend before this method, including on reconnect.
 	if retry_parked and not retry_conflicts():
 		return failure("offline_storage", download_error)
@@ -391,8 +439,12 @@ func refresh(send: Callable, retry_parked := false) -> Dictionary:
 	if synced.has("error") and synced.error.get("code") in TRANSIENT:
 		offline = true
 		return view()
-	if synced.has("error") and synced.error.get("code") in ["session_invalid", "session_expired", "cancelled"]:
+	if synced.has("error"):
 		return synced
+	if not reload_workspace and workspace_checked_at >= 0:
+		if needs_download():
+			await _download_lessons(send)
+		return view()
 	var remote: Dictionary = await send.call({"action":"workspace"})
 	if remote.has("error"):
 		if remote.error.get("code") in TRANSIENT and can_restore():
@@ -401,7 +453,6 @@ func refresh(send: Callable, retry_parked := false) -> Dictionary:
 		return remote
 	offline = false
 	online_data = remote.duplicate(true)
-	download_error = ""
 	var next := state.duplicate(true)
 	next.workspace = remote.duplicate(true)
 	for lesson in next.workspace.lessons:
@@ -413,13 +464,33 @@ func refresh(send: Callable, retry_parked := false) -> Dictionary:
 	for id in next.downloads.keys():
 		if not allowed.has(id):
 			next.downloads.erase(id)
+	var resumed := false
+	for entry in next.queue:
+		if entry.get("archived", false) and allowed.has(entry.body.lesson_id):
+			entry.erase("archived")
+			resumed = true
+	if not next.queue.any(func(entry): return entry.get("archived", false)):
+		next.conflicts.erase(LESSON_ARCHIVED)
 	if not commit(next):
 		return remote
+	workspace_checked_at = Time.get_ticks_msec()
 	progress.emit()
+	if reload_workspace or needs_download():
+		await _download_lessons(send)
+	if resumed:
+		var retried := await synchronize(send)
+		if retried.has("error"):
+			if retried.error.get("code") not in TRANSIENT:
+				return retried
+			offline = true
+	return view()
+
+func _download_lessons(send: Callable) -> void:
+	download_error = ""
 	var manifest: Dictionary = await send.call({"action":"content_manifest"})
 	if manifest.has("error"):
 		download_error = "Hindi ma-download ang mga aralin. Subukan muli habang online."
-		return remote
+		return
 	for item in manifest.publications:
 		var cached: Dictionary = state.downloads.get(item.publication_id, {})
 		if valid_download(cached) and cached.checksum == item.checksum:
@@ -448,9 +519,3 @@ func refresh(send: Callable, retry_parked := false) -> Dictionary:
 		if not commit(activated):
 			break
 		progress.emit()
-	var data := view()
-	# Online students may still open content whose offline download failed.
-	for i in range(data.lessons.size()):
-		if data.lessons[i].get("_unavailable", false):
-			data.lessons[i] = remote.lessons[i]
-	return data

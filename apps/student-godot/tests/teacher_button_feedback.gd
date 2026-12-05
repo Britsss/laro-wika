@@ -222,18 +222,53 @@ func _run() -> void:
 		workspace.route = "profile"
 		workspace.render()
 		await _settle()
-		var settings := workspace.find_child("AccountSettingsTab", true, false) as Button
-		_click(settings)
+		_check(workspace.find_child("AccountTabs", true, false) == null, "Teacher Profile shows account and settings on one page")
+		var guide := workspace.find_child("TeacherProfileGuide", true, false) as Button
+		var guide_position := _center(guide)
+		_touch(guide_position, true)
+		_touch(guide_position, false)
 		await _settle()
-		settings = workspace.find_child("AccountSettingsTab", true, false) as Button
-		_check(workspace.route == "workspace_settings" and settings.has_focus() and not settings.has_focus(true), "pointer tab navigation restores hidden focus after rebuilding")
-		var profile := workspace.find_child("AccountProfileTab", true, false) as Button
-		profile.grab_focus()
+		var back := workspace.find_child("TeacherDeskBack", true, false) as Button
+		_check(workspace.route == "teacher_guide" and back != null and back.text == "Profile", "touch opens the guide with a named Profile back link")
+		_click(back)
+		await _settle()
+		guide = workspace.find_child("TeacherProfileGuide", true, false) as Button
+		_check(workspace.route == "profile" and guide.has_focus() and not guide.has_focus(true), "returning from the guide restores hidden pointer focus")
 		_key(KEY_SPACE, true)
 		_key(KEY_SPACE, false)
 		await _settle()
-		profile = workspace.find_child("AccountProfileTab", true, false) as Button
-		_check(workspace.route == "profile" and profile.has_focus(true), "keyboard tab navigation restores visible focus after rebuilding")
+		back = workspace.find_child("TeacherDeskBack", true, false) as Button
+		back.grab_focus()
+		_key(KEY_SPACE, true)
+		_key(KEY_SPACE, false)
+		await _settle()
+		guide = workspace.find_child("TeacherProfileGuide", true, false) as Button
+		_check(workspace.route == "profile" and guide.has_focus(true), "returning from the guide restores visible keyboard focus")
+
+	workspace.open_account_tab("workspace_settings")
+	_check(workspace.route == "profile", "the teacher settings entry resolves to Profile")
+	var toggle := workspace.find_child("ReducedMotion", true, false) as CheckButton
+	_click(toggle)
+	await _settle()
+	var preference := ConfigFile.new()
+	_check(toggle.button_pressed and motion.reduced() and preference.load(motion.SETTINGS_PATH) == OK and preference.get_value("motion", "reduced") == true, "the Profile motion switch applies and saves the preference")
+	motion.set_reduced(false)
+	var signout := workspace.find_child("TeacherSettingsSignOut", true, false) as Button
+	var ended := [false]
+	workspace.signed_out.connect(func(): ended[0] = true)
+	_click(signout)
+	await _settle()
+	_check(notices.active.get("title") == "Mag-sign out?", "Profile opens the existing sign-out confirmation")
+	_click(notices.current.get_cancel_button())
+	await _settle()
+	_check(not ended[0] and workspace.route == "profile" and signout.has_focus(), "canceling sign-out keeps the session and restores focus")
+	workspace.native_accounts.credentials = [{"username":"fixture-student", "temporary_password":"fixture-only"}]
+	_click(signout)
+	await _settle()
+	_check(notices.active.get("title") == "Tapos na ang pribadong handoff?" and not ended[0], "sign-out protects an unfinished credential handoff")
+	_click(notices.current.primary)
+	await _settle()
+	_check(ended[0] and workspace.native_accounts.credentials.is_empty(), "confirming sign-out ends the session and clears the private handoff")
 	workspace.queue_free()
 	await process_frame
 	print("Teacher button feedback: %d checks, %d failures" % [_checks, _failures])

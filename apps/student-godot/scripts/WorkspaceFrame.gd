@@ -21,6 +21,8 @@ var teacher_classroom_page := ""
 var teacher_frame_face: StyleBoxFlat
 var teacher_home_scrollbar: VScrollBar
 var teacher_scroll_sheet: Control
+var _teacher_field_touch_motion := Vector2.ZERO
+var _teacher_field_swiping := false
 var compact_header: Control
 var desk_heading: Control
 var keyboard_nav_allowed := true
@@ -240,17 +242,20 @@ func home_text(value: String, font_size: int, color := Color("493553"), weight :
 
 func home_art(asset: String, dimensions: Vector2) -> TextureRect:
 	var art := TextureRect.new()
-	if not home_textures.has(asset):
-		var original: Texture2D = load("res://assets/" + asset)
-		var bitmap := original.get_image()
-		bitmap.generate_mipmaps()
-		home_textures[asset] = ImageTexture.create_from_image(bitmap)
-	art.texture = home_textures[asset]
+	art.texture = home_texture(asset)
 	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	art.custom_minimum_size = dimensions
 	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	return art
+
+func home_texture(asset: String) -> Texture2D:
+	if not home_textures.has(asset):
+		var original: Texture2D = load("res://assets/" + asset)
+		var bitmap := original.get_image()
+		bitmap.generate_mipmaps()
+		home_textures[asset] = ImageTexture.create_from_image(bitmap)
+	return home_textures[asset]
 
 func home_button(value: String, action: Callable, primary := false) -> Button:
 	var target := Button.new()
@@ -415,18 +420,7 @@ func _build_home(title: String, subtitle: String, navigate: Callable, selected_t
 	if teacher_home and not teacher_task:
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
 	if teacher_home:
-		var scrollbar_style := StyleBoxFlat.new()
-		scrollbar_style.bg_color = Color("bacb9c")
-		scrollbar_style.set_corner_radius_all(3)
-		scrollbar_style.set_content_margin_all(3)
-		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber", scrollbar_style)
-		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_highlight", scrollbar_style)
-		scroll.get_v_scroll_bar().add_theme_stylebox_override("grabber_pressed", scrollbar_style)
-		var track := StyleBoxFlat.new()
-		track.bg_color = Color("fff9ec")
-		track.content_margin_left = 3
-		track.content_margin_right = 3
-		scroll.get_v_scroll_bar().add_theme_stylebox_override("scroll", track)
+		_style_teacher_scrollbar(scroll.get_v_scroll_bar())
 	else:
 		Presentation.style_student_scrollbar(scroll.get_v_scroll_bar())
 	var margin := MarginContainer.new()
@@ -539,17 +533,19 @@ func _layout_teacher_paper() -> void:
 	var illustrated := not teacher_task or teacher_classroom_page == "classes"
 	var compact_home := illustrated and size.x < 710
 	var rail_width := (520.0 if compact_home else 916.0) if illustrated else 414.0
-	if teacher_classroom_page in ["class_create", "class_hub", "detail"]:
+	if teacher_classroom_page in ["detail", "home_class_picker"]:
 		rail_width = 560.0
 	var gutter := roundi(maxf(0, (size.x - rail_width) / 2))
-	var inset_task := teacher_task and teacher_classroom_page in ["", "detail"]
+	var inset_task := teacher_task and teacher_classroom_page in ["", "detail", "home_class_picker"]
 	if inset_task:
 		gutter += 15 if size.x <= 340 else 18
 	for edge in ["left", "right"]:
 		teacher_paper_margin.add_theme_constant_override("margin_" + edge, gutter)
+		if is_instance_valid(teacher_editor_actions):
+			teacher_editor_actions.add_theme_constant_override("margin_" + edge, gutter)
 	teacher_paper_margin.add_theme_constant_override("margin_top", 16 if inset_task else 0)
 	teacher_paper_margin.add_theme_constant_override("margin_bottom", 24 if inset_task else 0)
-	teacher_frame_face.bg_color = Color("fff9eb") if compact_home or teacher_classroom_page in ["class_create", "class_hub", "detail"] else Color("fbf8ed")
+	teacher_frame_face.bg_color = Color("fff9eb") if compact_home or teacher_classroom_page in ["detail", "home_class_picker"] else Color("fbf8ed")
 
 func _build_teacher_home_scrollbar(stack: VBoxContainer) -> void:
 	# Keep the visible rail outside the scroll container's content sizing.
@@ -559,7 +555,7 @@ func _build_teacher_home_scrollbar(stack: VBoxContainer) -> void:
 	teacher_home_scrollbar.name = "TeacherHomeScrollbar"
 	teacher_home_scrollbar.hide()
 	overlay.add_child(teacher_home_scrollbar)
-	_style_slim_scrollbar(teacher_home_scrollbar, Color("bacb9c"), Color("708850"))
+	_style_teacher_scrollbar(teacher_home_scrollbar)
 	var native := scroll.get_v_scroll_bar()
 	native.share(teacher_home_scrollbar)
 	native.changed.connect(_layout_teacher_home_scrollbar, CONNECT_DEFERRED)
@@ -587,13 +583,132 @@ func _layout_teacher_home_scrollbar() -> void:
 	bar.size = Vector2(track_width, pane_rect.end.y - track_top)
 	bar.visible = bar.size.y > 0 and track_top < pane_rect.end.y
 
-func configure_keyboard_header(title: String, back: Callable, nav_allowed: bool, full_screen := false) -> void:
-	compact_header = KeyboardLayout.compact_header(header, compact_header, title, back, "Bumalik", teacher_home)
+func configure_teacher_form_field(field: Control) -> void:
+	if field is TextEdit:
+		var bar: VScrollBar = field.get_v_scroll_bar()
+		_style_teacher_scrollbar(bar)
+		# TextEdit reapplies its own scrollbar bounds when its layout updates.
+		bar.item_rect_changed.connect(_layout_teacher_field_scrollbar.bind(field), CONNECT_DEFERRED)
+	field.gui_input.connect(_teacher_form_field_input.bind(field))
+
+func _layout_teacher_field_scrollbar(field: TextEdit) -> void:
+	if not is_instance_valid(field) or not field.is_inside_tree():
+		return
+	var outline := field.get_theme_stylebox("normal") as StyleBoxFlat
+	var bar := field.get_v_scroll_bar()
+	bar.offset_top = outline.corner_radius_top_right
+	bar.offset_bottom = field.size.y - outline.corner_radius_bottom_right
+
+func _teacher_form_field_input(event: InputEvent, field: Control) -> void:
+	# Godot 4.7 sends touch input to the text controls as emulated mouse events.
+	if event.device != InputEvent.DEVICE_ID_EMULATION:
+		return
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+		if event.pressed:
+			_teacher_field_touch_motion = Vector2.ZERO
+			_teacher_field_swiping = false
+		elif _teacher_field_swiping:
+			_teacher_field_swiping = false
+			scroll.scroll_ended.emit()
+			# Let the field clear its pointer state without opening the keyboard.
+			if field.virtual_keyboard_enabled:
+				field.virtual_keyboard_enabled = false
+				field.set_deferred("virtual_keyboard_enabled", true)
+		return
+	if not (event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT):
+		return
+	var distance: float = -event.relative.y
+	if not _teacher_field_swiping:
+		_teacher_field_touch_motion += event.relative
+		if absf(_teacher_field_touch_motion.y) < 8 or absf(_teacher_field_touch_motion.y) <= absf(_teacher_field_touch_motion.x):
+			return
+		_teacher_field_swiping = true
+		distance = -_teacher_field_touch_motion.y
+		scroll.scroll_started.emit()
+	field.accept_event()
+	if field is TextEdit:
+		var inner: VScrollBar = field.get_v_scroll_bar()
+		if inner.visible:
+			var previous := inner.value
+			var line_height: int = field.get_line_height()
+			inner.value += distance / line_height
+			distance -= (inner.value - previous) * line_height
+	scroll.get_v_scroll_bar().value += distance
+
+func configure_keyboard_header(title: String, back: Callable, nav_allowed: bool, full_screen := false, back_caption := "Bumalik") -> void:
+	compact_header = KeyboardLayout.compact_header(header, compact_header, title, back, back_caption, teacher_home)
 	keyboard_nav_allowed = nav_allowed
 	full_screen_student = full_screen
 
+var teacher_editor_footer: PanelContainer
+var teacher_editor_actions: MarginContainer
+var student_footer: PanelContainer
+var student_footer_margin: MarginContainer
+
+func build_student_reader_footer() -> HBoxContainer:
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	_build_student_footer("StudentReaderFooter", actions)
+	return actions
+
+func build_student_game_footer() -> VBoxContainer:
+	var actions := VBoxContainer.new()
+	actions.add_theme_constant_override("separation", 4)
+	_build_student_footer("StudentGameFooter", actions)
+	return actions
+
+func _build_student_footer(footer_name: String, actions: BoxContainer) -> void:
+	var navigation := tabs.get_parent()
+	var stack := navigation.get_parent()
+	student_footer = PanelContainer.new()
+	student_footer.name = footer_name
+	var surface := home_box(Color("fffaf0"), Color("e5dac6"), 0, 0, 0)
+	surface.set_border_width_all(0)
+	surface.border_width_top = 1
+	student_footer.add_theme_stylebox_override("panel", surface)
+	stack.add_child(student_footer)
+	stack.move_child(student_footer, navigation.get_index())
+	student_footer_margin = MarginContainer.new()
+	student_footer_margin.add_theme_constant_override("margin_top", 8)
+	student_footer_margin.add_theme_constant_override("margin_bottom", 10)
+	student_footer.add_child(student_footer_margin)
+	student_footer_margin.add_child(actions)
+	_layout_student_rails()
+
+func clear_teacher_editor_footer() -> void:
+	if is_instance_valid(teacher_editor_footer):
+		teacher_editor_footer.get_parent().remove_child(teacher_editor_footer)
+		teacher_editor_footer.queue_free()
+		teacher_editor_footer = null
+		teacher_editor_actions = null
+
+func build_teacher_editor_footer() -> HBoxContainer:
+	var navigation := tabs.get_parent() as Control
+	var stack := navigation.get_parent()
+	teacher_editor_footer = PanelContainer.new()
+	teacher_editor_footer.name = "TeacherEditorFooter"
+	var surface := home_box(Color("fff9eb"), Color("e3d3b8"), 0, 0, 0)
+	surface.set_border_width_all(0)
+	surface.border_width_top = 1
+	teacher_editor_footer.add_theme_stylebox_override("panel", surface)
+	stack.add_child(teacher_editor_footer)
+	stack.move_child(teacher_editor_footer, navigation.get_index())
+	teacher_editor_actions = MarginContainer.new()
+	for edge in ["left", "right"]:
+		teacher_editor_actions.add_theme_constant_override("margin_" + edge, teacher_paper_margin.get_theme_constant("margin_" + edge))
+	teacher_editor_actions.add_theme_constant_override("margin_top", 5)
+	teacher_editor_actions.add_theme_constant_override("margin_bottom", 6)
+	teacher_editor_footer.add_child(teacher_editor_actions)
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	teacher_editor_actions.add_child(row)
+	teacher_editor_footer.visible = KeyboardLayout.height == 0
+	return row
+
 func layout_keyboard() -> void:
 	var editing := KeyboardLayout.height > 0
+	if is_instance_valid(teacher_editor_footer):
+		teacher_editor_footer.visible = not editing
 	if is_instance_valid(compact_header):
 		compact_header.match_form_scale = editing and (teacher_home or proportional_student)
 	KeyboardLayout.set_compact(desk_heading if is_instance_valid(desk_heading) else header, compact_header, full_screen_student)
@@ -659,10 +774,12 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	student_header_rail = null
 	var nav := tabs.get_parent()
 	var stack := nav.get_parent()
-	for previous in [header, scroll]:
+	for previous in [header, scroll, student_footer]:
 		if is_instance_valid(previous):
 			stack.remove_child(previous)
 			previous.queue_free()
+	student_footer = null
+	student_footer_margin = null
 	for i in tabs.get_child_count():
 		var target := tabs.get_child(i) as Button
 		var selected := i == selected_tab
@@ -675,7 +792,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 			target.add_theme_stylebox_override(state, held)
 	header = Control.new()
 	header.name = "HomeHeader"
-	header.custom_minimum_size.y = 172 if is_home else (88 if compact else 140)
+	header.custom_minimum_size.y = 104 if is_home else (88 if compact else 140)
 	header.clip_contents = is_home or compact
 	stack.add_child(header)
 	var courtyard := home_art("entry/school-courtyard-v1.webp", Vector2.ZERO)
@@ -702,7 +819,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	logo.size = Vector2(100,52)
 	header.add_child(logo)
 	if is_home:
-		var cast := home_art("entry/welcome-group-v1.webp", Vector2.ZERO)
+		var cast := home_art("workspace/home/courtyard-point.png", Vector2.ZERO)
 		cast.name = "HomeCast"
 		header.add_child(cast)
 	if is_home or compact:
@@ -717,7 +834,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 		paper.expand_margin_bottom = 3.0
 		lip.add_theme_stylebox_override("panel", paper)
 		lip.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
-		lip.offset_top = -22
+		lip.offset_top = -8 if is_home else -22
 		header.add_child(lip)
 	if not is_home and (focused or not compact):
 		var account := home_button("Bumalik" if focused else "Ako", func(): navigate.call(-1 if focused else 4))
@@ -770,7 +887,7 @@ func update_student(title: String, subtitle: String, selected_tab: int, focused:
 	margin.add_theme_constant_override("margin_bottom", 28)
 	scroll.add_child(margin)
 	content = VBoxContainer.new()
-	content.add_theme_constant_override("separation", 16)
+	content.add_theme_constant_override("separation", 10 if is_home else 16)
 	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	margin.add_child(content)
@@ -803,6 +920,10 @@ func _style_slim_scrollbar(scrollbar: VScrollBar, resting: Color, dragging: Colo
 	scrollbar.add_theme_stylebox_override("grabber_highlight", active_thumb)
 	scrollbar.add_theme_stylebox_override("grabber_pressed", active_thumb)
 
+func _style_teacher_scrollbar(bar: VScrollBar) -> void:
+	_style_slim_scrollbar(bar, Color("bacb9c"), Color("708850"))
+	bar.add_theme_stylebox_override("scroll_focus", bar.get_theme_stylebox("scroll"))
+
 func student_gutter() -> int:
 	var width := _student_available_width()
 	return roundi(maxf(16 if width < 350 else 20,(width-720)/2))
@@ -828,6 +949,9 @@ func _layout_student_rails() -> void:
 	if not student_remake or not is_instance_valid(student_header_rail):
 		return
 	var gutter := student_gutter()
+	if is_instance_valid(student_footer_margin):
+		for edge in ["left", "right"]:
+			student_footer_margin.add_theme_constant_override("margin_" + edge, gutter)
 	student_content_margin.add_theme_constant_override("margin_left",gutter)
 	var bar := scroll.get_v_scroll_bar()
 	var bar_width := ceili(bar.get_combined_minimum_size().x) if bar.visible else 0
@@ -852,19 +976,16 @@ func _layout_student_rails() -> void:
 		return
 	var pixels_per_unit := scale.y * get_viewport().get_stretch_transform().get_scale().y
 	var available_height := KeyboardLayout.area_pixels().size.y / pixels_per_unit
-	var hero_height := clampf(available_height * 0.22, 110, 176)
+	var hero_height := clampf(available_height * 0.135, 64, 106)
 	header.custom_minimum_size.y = hero_height
 	var cast := student_header_rail.get_node("HomeCast") as TextureRect
-	var compact := hero_height < 145
-	var logo_width := 105.0 if compact else 134.0
-	var gap := 12.0 if compact else 16.0
-	var cast_width := clampf(student_header_rail.size.x - logo_width - gap - 20, 0, (hero_height - 17) * 1.34)
-	var cast_height := cast_width / 1.34
+	var logo_width := 92.0 if hero_height < 80 else 116.0
 	logo.size = Vector2(logo_width, logo_width * 0.51)
-	cast.size = Vector2(cast_width, cast_height)
-	var start := (student_header_rail.size.x - logo_width - cast_width - gap) / 2
-	logo.position = Vector2(start, (hero_height - logo.size.y) / 2 - 10)
-	cast.position = Vector2(start + logo_width + gap, hero_height - cast_height - 15)
+	logo.position = Vector2(inset, (hero_height - logo.size.y) / 2 - 3)
+	var cast_height := hero_height - 8
+	var cast_width := minf(student_header_rail.size.x - logo_width - inset * 2 - 12, cast_height * 2.1)
+	cast.size = Vector2(maxf(0, cast_width), cast_height)
+	cast.position = Vector2(student_header_rail.size.x - inset - cast.size.x, 1)
 
 
 func update_teacher(title: String, selected_tab: int, focused: bool, is_home: bool) -> void:

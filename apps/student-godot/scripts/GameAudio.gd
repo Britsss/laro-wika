@@ -303,22 +303,50 @@ func controls(workspace, parent: VBoxContainer) -> void:
 		preferences_changed.connect(sync)
 		toggle.tree_exiting.connect(func(): preferences_changed.disconnect(sync), CONNECT_ONE_SHOT)
 	for entry in [["effects_volume", "Lakas ng mga tunog", effects_volume], ["music_volume", "Lakas ng musika", music_volume]]:
-		var caption: Label = workspace.text_label(entry[1] + ": " + str(roundi(entry[2]*100)) + "%", 24)
-		parent.add_child(caption)
-		var slider := HSlider.new()
-		Presentation.style_student_slider(slider)
-		slider.name = "Audio_" + entry[0]
-		slider.accessibility_name = entry[1]
-		slider.min_value = 0
-		slider.max_value = 1
-		slider.step = 0.05
-		slider.value = entry[2]
-		slider.custom_minimum_size.y = 48
-		slider.add_to_group("workspace_targets")
-		parent.add_child(slider)
-		slider.value_changed.connect(func(value: float):
-			set_preference(entry[0], value)
-			caption.text = entry[1] + ": " + str(roundi(value*100)) + "%")
+		_volume_control(parent, workspace.text_label("", 24), entry[0], entry[1], entry[2], false)
+
+func interface_controls(workspace, parent: VBoxContainer) -> void:
+	_interface_switch(workspace, parent, "TeacherInterfaceSounds", "Mga tunog ng interface", "effects")
+	var caption: Label = workspace.shell.home_text("", 18 if workspace.large_text else 15, Color("625842"))
+	var volume := _volume_control(parent, caption, "effects_volume", "Lakas ng tunog", effects_volume, true)
+	volume.focus_entered.connect(func(): workspace.shell._reveal_home_focus.call_deferred(volume))
+	_interface_switch(workspace, parent, "TeacherMuteAudio", "I-mute ang lahat", "muted")
+
+func _interface_switch(workspace, parent: VBoxContainer, name: String, title: String, key: String) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = name
+	toggle.text = title
+	toggle.accessibility_name = title
+	toggle.custom_minimum_size.y = 48
+	Presentation.style_setting_switch(toggle, true)
+	toggle.add_theme_font_size_override("font_size", 19 if workspace.large_text else 16)
+	parent.add_child(toggle)
+	toggle.focus_entered.connect(func(): workspace.shell._reveal_home_focus.call_deferred(toggle))
+	var sync := func(): toggle.set_pressed_no_signal(muted if key == "muted" else effects_enabled)
+	sync.call()
+	toggle.toggled.connect(func(value: bool): set_preference(key, value))
+	preferences_changed.connect(sync)
+	toggle.tree_exiting.connect(func(): preferences_changed.disconnect(sync), CONNECT_ONE_SHOT)
+
+func _volume_control(parent: VBoxContainer, caption: Label, key: String, title: String, value: float, teacher: bool) -> HSlider:
+	var slider := HSlider.new()
+	Presentation.style_setting_slider(slider, teacher)
+	slider.name = "Audio_" + key
+	slider.accessibility_name = title
+	slider.min_value = 0
+	slider.max_value = 1
+	slider.step = 0.05
+	slider.value = value
+	slider.custom_minimum_size.y = 48
+	slider.add_to_group("workspace_targets")
+	parent.add_child(caption)
+	parent.add_child(slider)
+	var update := func(level: float): caption.text = title + ": " + str(roundi(level * 100)) + "%"
+	update.call(value)
+	slider.value_changed.connect(func(level: float):
+		set_preference(key, level)
+		update.call(level))
+	return slider
 
 func mute_button(parent: Control, pixel_layout := false) -> void:
 	var control := Button.new()

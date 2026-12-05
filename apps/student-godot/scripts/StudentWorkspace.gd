@@ -1,8 +1,30 @@
 extends RefCounted
 ## Student presentation only. Writes, recovery and scoring stay in the controllers.
 const UiIcon := preload("res://scripts/UiIcon.gd")
+const GameIcons := preload("res://scripts/GameIcons.gd")
 var w
 var expanded: Dictionary = {}
+const HomeAnimatic = preload("res://scripts/HomeAnimatic.gd")
+var home_animatic: HomeAnimatic
+var aralin_completed_expanded: Variant
+var aralin_all_complete := false
+var aralin_class_id := ""
+var aralin_return: Dictionary = {}
+var laro_class_id := ""
+var laro_groups: Dictionary = {}
+var laro_return: Dictionary = {}
+var progress_return: Dictionary = {}
+var game_animatic_key := ""
+var game_animatic_started := -1
+var game_animatic_route := ""
+
+const HOME_ADDIE_STILL := "workspace/home/addie-reading.png"
+const LessonReadingAnimatic := preload("res://scripts/LessonReadingAnimatic.gd")
+const MARIELLA_READING := "workspace/classmates/mariella-reading.png"
+const READING_ANIMATIC_SECONDS := 1.5
+const HOME_INK := Color("3e304c")
+const HOME_MUTED := Color("61516d")
+const HEADING = preload("res://scripts/Typography.gd")
 
 const Progression = preload("res://scripts/StudentProgression.gd")
 const EntryButton = preload("res://scripts/StudentEntryButton.gd")
@@ -34,10 +56,21 @@ func copy(parent: Node, text: String, size := 16, color := Color("726779")) -> L
 	parent.add_child(words)
 	return words
 
-func disclosure(title: String, key: String, draw: Callable, parent: VBoxContainer = null) -> VBoxContainer:
+func disclosure(title: String, key: String, draw: Callable, parent: VBoxContainer = null, footer: VBoxContainer = null, marker: Texture2D = null) -> VBoxContainer:
 	var host: VBoxContainer = parent if parent else w.body
-	var toggle: Button = w.button(title,func(): pass,true,host)
-	UiIcon.button(toggle, UiIcon.EXPANDED if expanded.get(key, false) else UiIcon.COLLAPSED)
+	var toggle: Button = w.button(title, func(): pass, not footer, footer if footer else host)
+	var indicator := UiIcon.EXPANDED if expanded.get(key, false) else UiIcon.COLLAPSED
+	UiIcon.button(toggle, marker if marker else indicator, 28 if marker else 20)
+	var chevron: TextureRect
+	if marker:
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		chevron = UiIcon.art(UiIcon.UP if expanded.get(key, false) else UiIcon.DOWN, 18)
+		toggle.add_child(chevron)
+		chevron.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+		chevron.offset_left = -30
+		chevron.offset_right = -12
+		chevron.offset_top = -9
+		chevron.offset_bottom = 9
 	toggle.name = key+"Toggle"
 	toggle.toggle_mode = true
 	toggle.set_pressed_no_signal(expanded.get(key, false))
@@ -56,30 +89,36 @@ func disclosure(title: String, key: String, draw: Callable, parent: VBoxContaine
 	toggle.toggled.connect(func(value: bool):
 		expanded[key] = value
 		contents.visible = value
-		toggle.icon = UiIcon.EXPANDED if value else UiIcon.COLLAPSED
+		var state := UiIcon.EXPANDED if value else UiIcon.COLLAPSED
+		if chevron:
+			chevron.texture = UiIcon.UP if value else UiIcon.DOWN
+		else:
+			toggle.icon = state
+		if value and footer and contents.get_child_count() > 0:
+			w.shell.scroll.ensure_control_visible.call_deferred(contents.get_child(0))
 		if not value and key.begins_with("ReadingHelp"):
 			w.read_aloud.cancel())
 	return contents
 
-func home_welcome(title: String) -> void:
+func home_welcome() -> void:
 	var column := VBoxContainer.new()
 	column.name = "HomeWelcome"
-	column.add_theme_constant_override("separation",4)
+	column.add_theme_constant_override("separation", 3)
 	w.body.add_child(column)
-	var heading: Label = copy(column,title,29 if w.large_text else 24,Color("3e304c"))
-	heading.add_theme_font_override("font",preload("res://scripts/Typography.gd").font("heading",2.0))
 	if not w.selected_class.is_empty():
-		copy(column,str(w.selected_class.get("name","Klase")),17 if w.large_text else 15,Color("61516d"))
+		copy(column, "Klase: " + str(w.selected_class.get("name", "")), 17 if w.large_text else 15, HOME_MUTED)
+	var heading := copy(column, "Susunod mong gagawin", 26 if w.large_text else 24, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
 
 func empty_home() -> void:
 	var retry := home_panel("Wala pang aralin", "Dito lilitaw ang araling ibabahagi ng iyong guro.", w.refresh, "Suriin muli")
 	retry.name = "EmptyHomeRetry"
 
-func mission(title: String, description: String, action: Callable, cta: String, context: String) -> void:
-	var target := home_panel(title, description, action, cta, context)
+func mission(title: String, description: String, action: Callable, cta: String, context: String, reading := false) -> void:
+	var target := home_panel(title, description, action, cta, context, reading)
 	target.name = "HomePrimaryAction"
 
-func home_panel(title: String, description: String, action := Callable(), cta := "", context := "") -> Button:
+func home_panel(title: String, description: String, action := Callable(), cta := "", context := "", reading := false) -> Button:
 	var panel := PanelContainer.new()
 	var is_mission := not context.is_empty()
 	panel.name = "HomeMission" if is_mission else "HomeStatus"
@@ -90,9 +129,9 @@ func home_panel(title: String, description: String, action := Callable(), cta :=
 	surface.content_margin_top = 13
 	surface.content_margin_bottom = 7
 	if is_mission:
-		surface = w.shell.home_box(Color("ede2ff"), Color("b699e2"), 24, 5, 15)
+		surface = w.shell.home_box(Color("ede2ff"), Color("b699e2"), 18, 0, 13)
 		surface.set_border_width_all(2)
-		surface.content_margin_bottom = 17
+		surface.content_margin_bottom = 13
 	panel.add_theme_stylebox_override("panel", surface)
 	var column := VBoxContainer.new()
 	column.add_theme_constant_override("separation",8)
@@ -108,22 +147,32 @@ func home_panel(title: String, description: String, action := Callable(), cta :=
 		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		words.alignment = BoxContainer.ALIGNMENT_CENTER
 		banner.add_child(words)
-		var label: Label = w.shell.home_text(context,16 if w.large_text else 14,Color("654390"),550)
-		words.add_child(label)
-		if not w.large_text:
-			var portrait := PanelContainer.new()
-			portrait.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			portrait.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-			portrait.add_theme_stylebox_override("panel", w.shell.home_box(Color("fff1bc"), Color("e3b85d"), 48, 2, 0))
-			portrait.add_child(w.shell.home_art("workspace/addie.png", Vector2(84,84)))
-			banner.add_child(portrait)
-	var heading: Label = copy(words,title,31 if w.large_text else 27,Color("3e304c"))
-	heading.add_theme_font_override("font",preload("res://scripts/Typography.gd").font("heading",2.0))
-	copy(words,description,19 if w.large_text else 16,Color("61516d"))
+		var title_parts := title.split(" · ", false, 2)
+		var lesson_context := title_parts[0] + " · " + title_parts[1] if title_parts.size() == 3 and title_parts[0].begins_with("Q") and title_parts[1].begins_with("Linggo ") else ""
+		if not lesson_context.is_empty():
+			context = lesson_context if reading else context + " · " + lesson_context
+			title = title_parts[2]
+		var context_row := HBoxContainer.new()
+		context_row.add_theme_constant_override("separation", 6)
+		words.add_child(context_row)
+		var context_label := copy(context_row, context, 16 if w.large_text else 14, Color("654390"))
+		context_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		context_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var portrait_size := Vector2(34, 32) if w.large_text else Vector2(80, 76)
+		var art: TextureRect = w.shell.home_art(HOME_ADDIE_STILL, portrait_size)
+		art.name = "HomeAddie"
+		art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		if w.large_text:
+			context_row.add_child(art)
+		else:
+			banner.add_child(art)
+	var heading := copy(words, title, 25 if w.large_text else 23, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	copy(words, description, 18 if w.large_text else 16, HOME_MUTED)
 	if not action.is_valid():
 		return null
 	var action_margin := MarginContainer.new()
-	action_margin.add_theme_constant_override("margin_top", 6)
+	action_margin.add_theme_constant_override("margin_top", 2)
 	column.add_child(action_margin)
 	var target: Button = w.button(cta,action,false,action_margin)
 	EntryButton.style(target, true, false, true)
@@ -135,127 +184,131 @@ func home_panel(title: String, description: String, action := Callable(), cta :=
 		target.add_theme_constant_override("icon_max_width",18)
 	return target
 
-func home_rewards() -> void:
-	var totals := confirmed_totals()
-	var ticket := PanelContainer.new()
-	var face: StyleBoxFlat = w.shell.home_box(Color("fff0c7"), Color("e8cb87"), 16, 2, 10)
-	ticket.add_theme_stylebox_override("panel", face)
-	w.body.add_child(ticket)
-	var layout := HBoxContainer.new()
-	layout.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	layout.add_theme_constant_override("separation", 10)
-	ticket.add_child(layout)
-	layout.add_child(w.shell.home_art("workspace/nav-progress-v1.webp", Vector2(36,36)))
-	var words := VBoxContainer.new()
-	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	layout.add_child(words)
-	copy(words,"Mga gantimpala",17,Color("594020"))
-	var detail := "Antas %d · %d XP · %d bituin" % [totals.level, totals.xp, totals.stars]
-	copy(words,detail,16,Color("664d28"))
-	layout.add_child(UiIcon.art(UiIcon.FORWARD))
-	var target: Button = w.button("", func(): w.navigate(3), true, ticket)
-	target.name = "HomeRewards"
-	target.accessibility_name = "Mga gantimpala. %s. Tingnan ang progreso." % detail
+func bind_home_animatic() -> void:
+	if not is_instance_valid(home_animatic):
+		home_animatic = HomeAnimatic.new()
+		w.add_child(home_animatic)
+	var cast := w.shell.header.find_child("HomeCast", true, false) as TextureRect
+	var addie := w.body.find_child("HomeAddie", true, false) as TextureRect
+	home_animatic.bind(cast, addie, w.shell.home_texture)
+
+
+func reset_home_animatic() -> void:
+	if is_instance_valid(home_animatic):
+		home_animatic.clear()
+
+
+func _play_reading_poses(art: TextureRect, middle: Texture2D, resting: Texture2D, started: int, reduced_pose: Texture2D = null) -> void:
+	var elapsed := (Time.get_ticks_msec() - started) / 1000.0
+	var still := reduced_pose if reduced_pose else art.texture
+	if Motion.reduced() or not Motion.active:
+		art.texture = still
+		return
+	if elapsed >= READING_ANIMATIC_SECONDS:
+		art.texture = resting
+		return
+	var timeline := art.create_tween()
+	var settle := func():
+		if Motion.reduced():
+			timeline.kill()
+			art.texture = still
+	Motion.preference_changed.connect(settle)
+	art.tree_exiting.connect(func(): Motion.preference_changed.disconnect(settle), CONNECT_ONE_SHOT)
+	var update_pose := func(time: float):
+		if not Motion.active:
+			timeline.kill()
+			art.texture = still
+		elif time >= 1.05:
+			art.texture = resting
+		elif time >= 0.50:
+			art.texture = middle
+	update_pose.call(elapsed)
+	if timeline.is_valid():
+		timeline.tween_method(update_pose, elapsed, READING_ANIMATIC_SECONDS, READING_ANIMATIC_SECONDS - elapsed)
+
+
+func _home_section() -> VBoxContainer:
+	var group := VBoxContainer.new()
+	group.add_theme_constant_override("separation", 4)
+	w.body.add_child(group)
+	var divider := ColorRect.new()
+	divider.color = Color("ddd0e8")
+	divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	divider.custom_minimum_size.y = 1
+	group.add_child(divider)
+	return group
+
+
+func home_upcoming(item: Dictionary, prerequisite: Dictionary, current_reading_id: String) -> void:
+	var group := _home_section()
+	group.name = "HomeUpcoming"
+	if not item.is_empty():
+		var heading := copy(group, "Susunod na aralin", 23 if w.large_text else 20, HOME_INK)
+		heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
+		var title: String = item.content.title
+		var parts := title.split(" · ", false, 2)
+		if parts.size() == 3 and parts[0].begins_with("Q") and parts[1].begins_with("Linggo "):
+			title = parts[1] + " · " + parts[2]
+		copy(group, title, 18 if w.large_text else 16, HOME_INK)
+		if not prerequisite.is_empty():
+			var detail := "Mabubuksan pagkatapos ng pagbasa sa itaas." if prerequisite.id == current_reading_id else Progression.lock_text(prerequisite)
+			copy(group, detail, 16 if w.large_text else 14, HOME_MUTED)
+		elif item.get("_unavailable", false):
+			copy(group, "Kailangan pang i-download", 16 if w.large_text else 14, HOME_MUTED)
+	var link: Button = w.button("Tingnan ang mga aralin", func(): w.navigate(1), true, group)
+	link.name = "HomeAllLessons"
+	link.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	link.custom_minimum_size.y = 48
+	link.add_theme_font_size_override("font_size", 18 if w.large_text else 16)
+	link.add_theme_stylebox_override("normal", StyleBoxEmpty.new())
+	var held: StyleBoxFlat = w.shell.home_box(Color("eee4fa"), Color.TRANSPARENT, 10, 0, 0)
+	held.set_border_width_all(0)
+	for state in ["pressed", "hover_pressed"]:
+		link.add_theme_stylebox_override(state, held)
+
+
+func home_reading_progress(completed: int, total: int) -> void:
+	var group := _home_section()
+	group.name = "HomeReadingProgress"
+	var panel := PanelContainer.new()
+	panel.mouse_filter = Control.MOUSE_FILTER_PASS
+	panel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	group.add_child(panel)
+	var target: Button = w.button("", func(): w.navigate(3), true, panel)
+	target.name = "HomeProgress"
 	target.custom_minimum_size.y = 48
-	target.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ticket.move_child(target, 0)
+	var detail := "%d sa %d pagbasa ang natapos" % [completed, total]
+	target.accessibility_name = "Progreso. " + detail + ". Tingnan ang progreso."
 	var empty := StyleBoxEmpty.new()
 	for state in ["normal", "hover", "disabled"]:
 		target.add_theme_stylebox_override(state, empty)
-	var held := face.duplicate() as StyleBoxFlat
-	held.bg_color = Color("f8e6b4")
-	held.border_color = Color("d6b367")
-	held.shadow_size = 0
-	held.set_content_margin_all(0)
-	# Paint out to the ticket edge while leaving the inset hit area alone.
-	for side in [SIDE_LEFT, SIDE_TOP, SIDE_RIGHT, SIDE_BOTTOM]:
-		held.set_expand_margin(side, face.get_margin(side))
+	var held: StyleBoxFlat = w.shell.home_box(Color("eee4fa"), Color.TRANSPARENT, 10, 0, 0)
+	held.set_border_width_all(0)
 	for state in ["pressed", "hover_pressed"]:
 		target.add_theme_stylebox_override(state, held)
+	var line := HBoxContainer.new()
+	line.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	line.add_theme_constant_override("separation", 8)
+	panel.add_child(line)
+	var words := VBoxContainer.new()
+	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(words)
+	var heading := copy(words, "Progreso", 23 if w.large_text else 20, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	copy(words, detail, 17 if w.large_text else 15, HOME_MUTED)
+	var arrow := UiIcon.art(UiIcon.FORWARD, 18)
+	arrow.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	line.add_child(arrow)
+	score_bar(group, "Progreso sa pagbasa", completed, total)
+	group.get_child(-1).mouse_filter = Control.MOUSE_FILTER_IGNORE
+
 
 func confirmed_totals() -> Dictionary:
 	return w.data["_confirmed_rewards"] if w.data.has("_confirmed_rewards") else Progression.totals(w.data)
 
-func lesson_list() -> void:
-	var on_home: bool = w.route == "home"
-	var lesson_section: VBoxContainer = w.body
-	if on_home:
-		lesson_section = VBoxContainer.new()
-		lesson_section.add_theme_constant_override("separation", 2)
-		w.body.add_child(lesson_section)
-	var heading := HBoxContainer.new()
-	var title: Label = w.shell.home_text("Landas ng mga aralin" if on_home else "Mga aralin mo",21 if on_home else 19,Color("3e304c"),550 if on_home else 450)
-	heading.add_child(title)
-	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	if on_home:
-		title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		var all_lessons: Button = w.button("Tingnan lahat",func(): w.navigate(1),true,heading)
-		all_lessons.name = "HomeAllLessons"
-		all_lessons.custom_minimum_size.x = 105
-		all_lessons.custom_minimum_size.y = 48
-		all_lessons.add_theme_font_size_override("font_size",14)
-		all_lessons.add_theme_stylebox_override("normal",StyleBoxEmpty.new())
-		var held: StyleBoxFlat = w.shell.home_box(Color("eee4fa"), Color.TRANSPARENT, 10, 0, 0)
-		held.set_border_width_all(0)
-		for state in ["pressed", "hover_pressed"]:
-			all_lessons.add_theme_stylebox_override(state, held)
-	lesson_section.add_child(heading)
-	var trail := VBoxContainer.new()
-	trail.name = "HomeLessonTrail"
-	trail.add_theme_constant_override("separation",0 if on_home else 8)
-	lesson_section.add_child(trail)
-	if on_home:
-		trail.draw.connect(func():
-			if trail.get_child_count() > 1:
-				trail.draw_dashed_line(Vector2(26,30), Vector2(26,trail.size.y - 30), Color("c7abde"), 2, 5))
-	var index := 0
-	for item in w.data.get("lessons",[]):
-		if item.content.get("kind","lesson") == "game":
-			continue
-		index += 1
-		var reading: Dictionary = w.reading_for(item.id)
-		var detail := ("Natapos ang pagbasa" if reading.complete else ("May nasimulan · pahina %s" % [int(reading.page)+1] if int(reading.page)>0 else "May babasahin"))
-		if w.attempt_for(item.id).get("complete",false):
-			detail += " · Naitala ang laro"
-		if on_home and item.get("_unavailable", false):
-			detail += "\nKailangan pang i-download"
-		else:
-			detail += "\n%s pahina · %s" % [item.content.pages.size(),"may laro" if w.activity_ui.has_games(item.content) else "pagbasa lamang"]
-			if Backend.offline_enabled():
-				detail = (detail + "\n" + Backend.offline_store.status(item.id)).strip_edges()
-		var prerequisite := Progression.locked_prerequisite(w.data, item.id)
-		if not prerequisite.is_empty():
-			detail = "Naka-lock · " + Progression.lock_text(prerequisite)
-		var checkpoint := ""
-		if on_home:
-			checkpoint = "locked" if not prerequisite.is_empty() else ("complete" if reading.complete else "open")
-		var target := row("%02d" % index,str(item.content.title),detail,func(): w.open_lesson(item),trail,not prerequisite.is_empty(),checkpoint)
-		target.name = "HomeLesson"+str(index)
-		if on_home:
-			var divider: StyleBoxFlat = w.shell.home_box(Color.TRANSPARENT,Color.TRANSPARENT,0,0,8)
-			divider.set_border_width_all(0)
-			var row_panel := target.get_parent() as PanelContainer
-			row_panel.add_theme_stylebox_override("panel",divider)
-		var marker := Control.new()
-		marker.name = "Checkpoint_"+str(item.id)
-		marker.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		target.add_child(marker)
-		marker.add_child(w.shell.home_art("workspace/nav-lessons-v1.webp",Vector2.ZERO))
-	if index == 0:
-		w.card("Wala pang babasahin","Dito lilitaw ang babasahing ibabahagi ng iyong guro.")
-	if on_home:
-		return
-	var tip := HBoxContainer.new()
-	tip.name = "HomeEncouragement"
-	tip.add_theme_constant_override("separation",12)
-	tip.add_child(w.shell.home_art("workspace/addie.png",Vector2(44,54)))
-	var encouragement: Label = copy(tip,"Isa-isang hakbang lang. Kasama mo si Addie sa pagtuklas!",14)
-	encouragement.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	w.body.add_child(tip)
-
-func row(number: String, title: String, detail: String, action: Callable, parent: Node = null, locked := false, checkpoint := "", featured := false, icon := "") -> Button:
-	var compact: bool = w.route in ["lessons", "games"]
+func row(number: String, title: String, detail: String, action: Callable, parent: Node = null, locked := false, checkpoint := "", featured := false, icon := "", index_style := {}) -> Button:
+	var compact: bool = w.route in ["lessons", "games", "overview", "progress"]
 	var panel := PanelContainer.new()
 	panel.mouse_filter = Control.MOUSE_FILTER_PASS
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -264,7 +317,10 @@ func row(number: String, title: String, detail: String, action: Callable, parent
 		face = w.shell.home_box(Color("f0e7fb") if featured else Color.TRANSPARENT, Color("d7c4ed") if featured else Color("e5dac6"), 14 if featured else 0, 0, 12)
 		if not featured:
 			face.set_border_width_all(0)
-			face.border_width_bottom = 1
+			face.border_width_bottom = int(index_style.get("divider", true))
+	if not index_style.is_empty():
+		face.content_margin_top = 5
+		face.content_margin_bottom = 5
 	panel.add_theme_stylebox_override("panel", face)
 	(parent if parent else w.body).add_child(panel)
 	var line := HBoxContainer.new()
@@ -274,6 +330,10 @@ func row(number: String, title: String, detail: String, action: Callable, parent
 	if not icon.is_empty():
 		var art: TextureRect = w.shell.home_art("workspace/nav-%s-v1.webp" % icon, Vector2(28, 28))
 		art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		line.add_child(art)
+		press_marker = art
+	elif checkpoint.is_empty() and index_style.has("marker"):
+		var art := UiIcon.art(index_style.marker, 28)
 		line.add_child(art)
 		press_marker = art
 	else:
@@ -292,27 +352,40 @@ func row(number: String, title: String, detail: String, action: Callable, parent
 			var fill := Color("eee2ff") if checkpoint == "open" else Color("e0f2d9") if checkpoint == "complete" else Color("f5ece0")
 			var rim := Color("ad83d4") if checkpoint == "open" else Color("8ab480") if checkpoint == "complete" else Color("cbb69c")
 			pin.add_theme_stylebox_override("panel", w.shell.home_box(fill, rim, 18, 2, 0))
-			if checkpoint == "complete":
-				var complete := UiIcon.art(UiIcon.CHECK, 22)
-				complete.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-				pin.add_child(complete)
+			var symbol: Texture2D = index_style.get("marker", UiIcon.CHECK if checkpoint == "complete" else null)
+			if symbol:
+				var art := UiIcon.art(symbol, 22)
+				art.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+				pin.add_child(art)
 				marker.free()
 			else:
 				marker.text = str(int(number))
 				marker.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 				marker.add_theme_color_override("font_color", Color("795f4d") if locked else Color("6942a0"))
 				pin.add_child(marker)
-			line.add_child(pin)
+			if index_style.has("order"):
+				var rail_marker := VBoxContainer.new()
+				rail_marker.add_theme_constant_override("separation", 0)
+				line.add_child(rail_marker)
+				rail_marker.add_child(pin)
+				var order_label := copy(rail_marker, str(index_style.order), 14 if w.large_text else 12, HOME_MUTED)
+				order_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			else:
+				line.add_child(pin)
 			press_marker = pin
 	var words := VBoxContainer.new()
+	words.name = "RowWords"
 	words.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	words.add_theme_constant_override("separation",6)
+	words.add_theme_constant_override("separation", 3 if not index_style.is_empty() else 6)
 	copy(words,title,22 if compact and w.large_text else 17,Color("3e304c"))
-	copy(words,detail,18 if compact and w.large_text else (15 if compact else 14), Color("51317f") if featured else Color("726779"))
+	if not detail.is_empty():
+		copy(words,detail,18 if compact and w.large_text else (15 if compact else 14), HOME_MUTED if not index_style.is_empty() else (Color("51317f") if featured else Color("726779")))
 	line.add_child(words)
-	if not locked:
-		press_marker = UiIcon.art(UiIcon.FORWARD, 18)
+	var trailing: Texture2D = index_style.get("trailing", null if locked else UiIcon.FORWARD)
+	if trailing:
+		press_marker = UiIcon.art(trailing, 18)
+		press_marker.name = "RowArrow"
 		line.add_child(press_marker)
 	panel.add_child(line)
 	var target: Button = w.button("",action,true,panel)
@@ -326,12 +399,13 @@ func row(number: String, title: String, detail: String, action: Callable, parent
 		target.add_theme_stylebox_override(state, empty)
 	target.draw.connect(func():
 		if target.get_draw_mode() in [BaseButton.DRAW_PRESSED, BaseButton.DRAW_HOVER_PRESSED]:
-			var center := line.position + press_marker.position + press_marker.size * 0.5 - target.position
+			var marker_center := press_marker.get_global_transform() * (press_marker.size * 0.5)
+			var center := target.get_global_transform().affine_inverse() * marker_center
 			var radius := 21.0 if locked else 14.0
 			target.draw_circle(center, radius, Color("eaddca") if locked else Color("e2d2f5"), true, -1.0, true))
 	return target
 
-func compact_heading(title: String, portrait: String) -> void:
+func compact_heading(title: String, portrait: String, include_grade := false) -> void:
 	var line := HBoxContainer.new()
 	line.add_theme_constant_override("separation", 12)
 	w.body.add_child(line)
@@ -341,8 +415,11 @@ func compact_heading(title: String, portrait: String) -> void:
 	line.add_child(words)
 	_compact_title(words, title)
 	if not w.selected_class.is_empty():
-		copy(words, str(w.selected_class.get("name", "Klase")), 19 if w.large_text else 16, Color("61516d"))
-	if not w.large_text:
+		var context := str(w.selected_class.get("name", "Klase"))
+		if include_grade and w.selected_class.has("grade"):
+			context = "Grade %s · %s" % [w.selected_class.grade, context]
+		copy(words, context, 19 if w.large_text else 16, HOME_MUTED)
+	if not portrait.is_empty() and not w.large_text:
 		line.add_child(w.shell.home_art("workspace/classmates/%s.webp" % portrait, Vector2(58, 64)))
 
 func _compact_title(parent: Node, title: String) -> Label:
@@ -361,96 +438,252 @@ func _entry_action(parent: Node, title: String, action: Callable) -> Button:
 	return target
 
 func aralin_list() -> void:
+	w.body.add_theme_constant_override("separation", 10)
 	var lessons: Array = w.data.get("lessons", []).filter(func(item): return item.content.get("kind", "lesson") != "game")
+	var class_id: String = str(w.selected_class.get("id", ""))
+	if aralin_class_id != class_id:
+		reset_aralin()
+		aralin_class_id = class_id
 	if lessons.is_empty():
 		var empty := section("Wala pang aralin")
 		copy(empty, "Dito lilitaw ang mga araling ibabahagi ng iyong guro.")
 		return
-	var bookmark: Dictionary = {}
-	for item in lessons:
-		var reading: Dictionary = w.reading_for(item.id)
-		if not reading.complete and int(reading.page) > 0 and not item.get("_unavailable", false) and Progression.locked_prerequisite(w.data, item.id).is_empty():
-			bookmark = item
-			break
-	if not bookmark.is_empty():
-		var saved := section(str(bookmark.content.title))
-		var page_count: int = bookmark.content.pages.size()
-		var saved_page := clampi(int(w.reading_for(bookmark.id).page) + 1, 1, page_count)
-		var position := "Pahina %s sa %s" % [saved_page, page_count]
-		copy(saved, position, 18 if w.large_text else 15)
-		var resume := _entry_action(saved, "Ituloy ang pagbasa", func(): w.open_lesson(bookmark, true))
-		resume.name = "AralinResume"
-		resume.accessibility_name = "Ituloy ang pagbasa. %s. %s." % [bookmark.content.title, position]
-		copy(w.body, "Lahat ng aralin", 21 if w.large_text else 17, Color("3e304c"))
 	var list := VBoxContainer.new()
 	list.name = "AralinLessonList"
 	list.add_theme_constant_override("separation", 0)
 	w.body.add_child(list)
-	var find_featured := bookmark.is_empty()
+	list.draw.connect(func():
+		if list.size.y > 52:
+			list.draw_line(Vector2(30, 26), Vector2(30, list.size.y - 26), Color("e5dac6"), 1.5, true))
+	list.resized.connect(list.queue_redraw)
+	var finished := 0
+	var order := {}
+	for index in lessons.size():
+		order[lessons[index].id] = index + 1
+		if finished == index and w.reading_for(lessons[index].id).complete:
+			finished += 1
+	var earlier := list
+	if finished > 0:
+		if finished == lessons.size() and not aralin_all_complete:
+			aralin_completed_expanded = null
+		aralin_all_complete = finished == lessons.size()
+		earlier = _aralin_completed_group(list, finished, finished == lessons.size())
+	else:
+		aralin_all_complete = false
 	for index in lessons.size():
 		var item: Dictionary = lessons[index]
 		var reading: Dictionary = w.reading_for(item.id)
 		var prerequisite := Progression.locked_prerequisite(w.data, item.id)
 		var locked := not prerequisite.is_empty()
 		var unavailable: bool = item.get("_unavailable", false)
-		var featured: bool = find_featured and not locked and not unavailable and not reading.complete
-		if featured:
-			find_featured = false
+		var page_count: int = item.content.get("pages", []).size()
+		var can_read := not locked and not unavailable and page_count > 0
+		var saved: bool = can_read and reading.has("lesson_id") and not reading.complete
 		var detail := "Handa nang basahin"
 		if locked:
-			detail = Progression.lock_text(prerequisite)
+			detail = "Tapusin muna ang Aralin %d." % order[prerequisite.id]
 		elif unavailable:
 			detail = "Kumonekta sa internet para ma-download."
+		elif page_count == 0:
+			detail = "Wala pang pahinang mababasa."
 		else:
-			var page_count: int = item.content.pages.size()
 			if reading.complete:
 				detail = "Tapos nang basahin"
-			elif int(reading.page) > 0:
-				detail = "Nasimulan na · Pahina %s sa %s" % [clampi(int(reading.page) + 1, 1, page_count), page_count]
+			elif saved:
+				detail = "Pahina %s sa %s" % [clampi(int(reading.page) + 1, 1, page_count), page_count]
 			else:
 				detail += " · %s pahina" % page_count
-			if Backend.offline_enabled():
+			if Backend.offline_enabled() and not saved:
 				var status: String = Backend.offline_store.status(item.id)
-				if not status.is_empty():
-					detail += "\n" + status.get_slice(" · ", 1)
+				var offline_detail := status.get_slice(" · ", 1)
+				if not offline_detail.is_empty():
+					detail += "\n" + offline_detail
 		var checkpoint := "locked" if locked or unavailable else ("complete" if reading.complete else "open")
-		var target := row(str(index + 1), str(item.content.title), detail, func(): w.open_lesson(item), list, locked, checkpoint, featured)
+		var parent := earlier if index < finished else list
+		var style := {"divider": not saved}
+		if saved:
+			style.marker = UiIcon.BOOKMARK
+			style.trailing = null
+		elif locked:
+			style.marker = UiIcon.LOCK
+		if style.has("marker") or reading.complete:
+			style.order = index + 1
+		var target := row(str(index + 1), str(item.content.title), detail, w.open_lesson.bind(item), parent, locked, checkpoint, false, "", style)
 		target.name = "HomeLesson" + str(index + 1)
+		target.set_meta("aralin_lesson_id", item.id)
+		target.accessibility_name = "Aralin %d. %s" % [index + 1, target.accessibility_name]
+		if saved:
+			_aralin_resume(parent, item, detail)
+
+
+func _aralin_completed_group(list: VBoxContainer, count: int, all_complete: bool) -> VBoxContainer:
+	var group := VBoxContainer.new()
+	group.add_theme_constant_override("separation", 0)
+	var title := "Aralin 1" if count == 1 else "Aralin 1–%d" % count
+	var detail := "Tapos nang basahin"
+	var disclosure := row("", title, detail, func(): group.visible = not group.visible, list, false, "complete", false, "", {"trailing": UiIcon.DOWN})
+	disclosure.name = "AralinCompleted"
+	list.add_child(group)
+	group.visible = all_complete if aralin_completed_expanded == null else bool(aralin_completed_expanded)
+	var arrow := disclosure.get_parent().find_child("RowArrow", true, false) as TextureRect
+	var sync := func():
+		arrow.texture = UiIcon.UP if group.visible else UiIcon.DOWN
+		disclosure.accessibility_name = "%s. %s. %s" % [title, detail, "Itago ang mga aralin." if group.visible else "Ipakita ang mga aralin."]
+	disclosure.pressed.connect(func():
+		aralin_completed_expanded = group.visible
+		sync.call())
+	sync.call()
+	return group
+
+
+func _aralin_resume(parent: VBoxContainer, item: Dictionary, detail: String) -> void:
+	var line := MarginContainer.new()
+	line.add_theme_constant_override("margin_left", 60)
+	parent.add_child(line)
+	var target: Button = w.button("Ituloy ang pagbasa", w.open_lesson.bind(item, true), true, line)
+	target.name = "AralinResume"
+	target.accessibility_name = "Ituloy ang pagbasa. %s. %s." % [item.content.title, detail]
+	target.custom_minimum_size.y = 44
+	target.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	target.set_meta("wrap_text", false)
+	target.autowrap_mode = TextServer.AUTOWRAP_OFF
+	target.add_theme_font_size_override("font_size", 20 if w.large_text else 17)
+	UiIcon.button(target, UiIcon.FORWARD, 17, true)
+	var normal := StyleBoxEmpty.new()
+	var hover: StyleBoxFlat = w.shell.home_box(Color("eee2ff"), Color.TRANSPARENT, 8, 0, 0)
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
+		target.add_theme_stylebox_override(state, normal if state == "normal" else hover)
+	target.add_theme_color_override("font_color", Color("6942a0"))
+	target.add_theme_color_override("font_hover_color", Color("51317f"))
+	target.add_theme_color_override("font_pressed_color", Color("51317f"))
+	parent.add_child(_reading_divider())
+
+
+func reset_aralin() -> void:
+	aralin_completed_expanded = null
+	aralin_all_complete = false
+	aralin_class_id = ""
+	aralin_return.clear()
+
+
+func remember_aralin_position(lesson_id: String) -> void:
+	var row_control := _aralin_lesson_button(lesson_id)
+	aralin_return = {"lesson_id": lesson_id, "scroll": w.shell.scroll.scroll_vertical}
+	if row_control:
+		aralin_return.row_y = _aralin_row_y(row_control)
+
+
+func restore_aralin_position() -> void:
+	var position := aralin_return.duplicate()
+	aralin_return.clear()
+	if position.is_empty() or not is_instance_valid(w.shell):
+		return
+	var pane: ScrollContainer = w.shell.scroll
+	await w.get_tree().process_frame
+	await w.get_tree().process_frame
+	if not is_instance_valid(pane) or pane != w.shell.scroll or w.route != "lessons":
+		return
+	var row_control := _aralin_lesson_button(position.lesson_id)
+	var offset := int(position.scroll)
+	if row_control and row_control.is_visible_in_tree() and position.has("row_y"):
+		offset += roundi(_aralin_row_y(row_control) - float(position.row_y))
+	pane.scroll_vertical = offset
+
+
+func _aralin_row_y(row_control: Control) -> float:
+	var body_transform: Transform2D = w.body.get_global_transform()
+	return (body_transform.affine_inverse() * row_control.global_position).y
+
+
+func _aralin_lesson_button(lesson_id: String) -> Button:
+	for button in w.body.find_children("*", "Button", true, false):
+		if button.get_meta("aralin_lesson_id", "") == lesson_id:
+			return button
+	return null
 
 func overview() -> void:
 	var item: Dictionary = w.lesson
-	var story := section("")
-	var book: TextureRect = w.shell.home_art("workspace/nav-lessons-v1.webp", Vector2(38, 36))
-	book.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	story.add_child(book)
-	_compact_title(story, str(item.content.title))
-	var description := str(item.content.get("description", "")).strip_edges()
-	if not description.is_empty():
-		copy(story, description, 20 if w.large_text else 17)
+	var title := _compact_title(w.body, str(item.content.title))
+	title.name = "AralinLessonTitle"
 	var page_count: int = item.content.pages.size()
-	var has_games: bool = w.activity_ui.has_games(item.content)
-	copy(story, "%s pahina · %s" % [page_count, "May laro" if has_games else "Pagbasa lamang"], 18 if w.large_text else 15)
 	var reading: Dictionary = w.reading_for(item.id)
 	var bookmarked := clampi(int(reading.page), 0, page_count - 1)
-	var action := "Basahin muli" if reading.complete else ("Ituloy ang pagbasa" if bookmarked > 0 else "Simulan ang pagbasa")
+	var resumable: bool = reading.has("lesson_id") and not reading.complete
+	var status := HBoxContainer.new()
+	status.add_theme_constant_override("separation", 8)
+	w.body.add_child(status)
+	if reading.complete or resumable:
+		status.add_child(UiIcon.art(UiIcon.CHECK if reading.complete else UiIcon.BOOKMARK, 22))
+	var detail := "%d pahina" % page_count
+	if reading.complete:
+		detail = "Tapos nang basahin"
+	elif resumable:
+		detail = "Pahina %d sa %d" % [bookmarked + 1, page_count]
+	var status_text := copy(status, detail, 20 if w.large_text else 17, HOME_MUTED)
+	status_text.name = "AralinReadingStatus"
+	status_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var action := "Basahin muli" if reading.complete else ("Ituloy ang pagbasa" if resumable else "Simulan ang pagbasa")
 	var read := _entry_action(w.body, action, func():
 		w.begin_lesson_reading(0 if reading.complete else bookmarked))
 	read.name = "AralinRead"
+	w.body.add_child(_reading_divider())
+	var description := str(item.content.get("description", "")).strip_edges()
+	var stacked: bool = w.large_text or w.shell._student_available_width() < 360
+	var story: BoxContainer = VBoxContainer.new() if stacked else HBoxContainer.new()
+	story.add_theme_constant_override("separation", 12)
+	w.body.add_child(story)
+	if not description.is_empty():
+		var summary := copy(story, description, 20 if w.large_text else 17, HOME_INK)
+		summary.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var art := _overview_character()
+	art.size_flags_horizontal = Control.SIZE_SHRINK_END
+	story.add_child(art)
 	var activities: Array = item.content.get("activities", [])
 	if reading.complete and (not item.content.questions.is_empty() or not activities.is_empty()):
-		var games := section("Mga gawain")
+		w.body.add_child(_reading_divider())
+		copy(w.body, "Mga gawain", 22 if w.large_text else 19, HOME_INK)
+		var games := VBoxContainer.new()
+		games.add_theme_constant_override("separation", 0)
+		w.body.add_child(games)
 		if not item.content.questions.is_empty():
-			var legacy: Button = w.button("Balikan ang resulta" if w.attempt_for(item.id).get("complete", false) else "Pili-salita", func(): w.start_game(item), true, games)
-			legacy.custom_minimum_size.y = 48
+			row("", "Balikan ang resulta" if w.attempt_for(item.id).get("complete", false) else "Pili-salita", "", w.start_game.bind(item), games, false, "", false, "games")
 		for activity in activities:
-			var game: Button = w.button(str(w.activity_ui.NAMES[activity.mode]), func(): w.activity_ui.open(item, activity), true, games)
-			game.custom_minimum_size.y = 48
+			row("", str(w.activity_ui.NAMES[activity.mode]), "", w.activity_ui.open.bind(item, activity), games, false, "", false, "games")
 
-func reader() -> void:
+
+func _reading_divider() -> HSeparator:
+	var divider := HSeparator.new()
+	var rule := StyleBoxLine.new()
+	rule.color = Color("e5dac6")
+	divider.add_theme_stylebox_override("separator", rule)
+	return divider
+
+
+func _overview_character() -> TextureRect:
+	var art := LessonReadingAnimatic.new()
+	art.name = "AralinOverviewCharacter"
+	art.custom_minimum_size = Vector2(70, 82) if w.large_text else Vector2(78, 96)
+	art.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sheet: Texture2D = w.shell.home_texture(MARIELLA_READING)
+	var cell_width := sheet.get_width() / 3.0
+	for index in range(3):
+		var pose := AtlasTexture.new()
+		pose.atlas = sheet
+		pose.region = Rect2(index * cell_width, 0, cell_width, sheet.get_height())
+		pose.filter_clip = true
+		art.poses.append(pose)
+	return art
+
+
+func reader(is_preview := false) -> void:
 	var item: Dictionary = w.lesson
 	var page_count: int = item.content.pages.size()
 	var page_text: String = item.content.pages[w.page].text
-	_compact_title(w.body, str(item.content.title))
+	w.body.add_theme_constant_override("separation", 12)
+	var title := copy(w.body, str(item.content.title), 24 if w.large_text else 22, HOME_INK)
+	title.add_theme_font_override("font", HEADING.font("heading", 1.2))
 	var tools := HBoxContainer.new()
 	tools.name = "ReadingTools"
 	tools.add_theme_constant_override("separation", 12)
@@ -474,49 +707,86 @@ func reader() -> void:
 	meter.add_theme_stylebox_override("fill", w.shell.home_box(Color("7644c6"), Color.TRANSPARENT, 4, 0, 0))
 	progress.add_child(meter)
 	var text_size: Button = w.button("Teksto",func():
-		w.large_text = not w.large_text
+		if is_preview:
+			w.large_text = not w.large_text
+		else:
+			w.set_student_text_size(not w.large_text)
 		w.render()
-		w.body.get_node("ReadingTools/ReaderTextSize").grab_focus(), true, tools)
+		Motion.transfer_focus(w.body.get_node("ReadingTools/ReaderTextSize")), true, tools)
 	UiIcon.button(text_size, UiIcon.MINUS if w.large_text else UiIcon.ADD, 18)
 	text_size.name = "ReaderTextSize"
 	text_size.accessibility_name = "Karaniwang laki ng teksto" if w.large_text else "Palakihin ang teksto"
 	text_size.custom_minimum_size = Vector2(110, 48)
 	text_size.set_meta("wrap_text", false)
 
-	var paper := section("")
+	var paper := VBoxContainer.new()
+	paper.add_theme_constant_override("separation", 8)
+	w.body.add_child(paper)
 	w.narration_control("Pakinggan ang pahina", page_text, paper)
-	var passage := copy(paper, page_text, 25 if w.large_text else 20, Color("3e304c"))
+	var passage := copy(paper, page_text, 25 if w.large_text else 20, HOME_INK)
 	passage.name = "ReadingPassage"
 	passage.add_theme_constant_override("line_spacing", 10 if w.large_text else 8)
 
-	if w.page < page_count - 1:
-		_entry_action(w.body, "Susunod na pahina", func(): w.turn_page(w.page + 1)).set_meta("audio_silent", true)
-	else:
-		_entry_action(w.body, "Tapos ko nang basahin", w.complete_reading)
-	if w.page > 0:
-		var previous: Button = w.button("Nakaraang pahina", func(): w.turn_page(w.page - 1), true)
-		UiIcon.button(previous, UiIcon.BACK)
-		previous.custom_minimum_size.y = 48
-		previous.set_meta("audio_silent", true)
+	if is_preview:
+		if w.page < page_count - 1:
+			_entry_action(w.body, "Susunod na pahina", func(): w.turn_page(w.page + 1)).set_meta("audio_silent", true)
+		if w.page > 0:
+			var previous := _reader_previous(w.body)
+			previous.text = "Nakaraang pahina"
+		if not item.content.glossary.is_empty():
+			_reader_glossary(w.body, item.content.glossary)
+		return
 
-	var help := VBoxContainer.new()
-	help.add_theme_constant_override("separation", 8)
-	w.body.add_child(help)
-	copy(help, "Tulong sa pagbasa", 21 if w.large_text else 17, Color("3e304c"))
-	if not item.content.glossary.is_empty():
-		disclosure("Kahulugan ng mga salita", "ReadingGlossary", func():
-			var words := section("", "", w.body)
-			for word in item.content.glossary:
-				var definition: Button = w.button(word.word, func(): w.notify(word.meaning, "information", word.word), true, words)
-				definition.accessibility_name = word.word + " · kahulugan"
-				definition.alignment = HORIZONTAL_ALIGNMENT_LEFT
-				definition.custom_minimum_size.y = 48
-				definition.set_meta("audio_cue", "word-reveal"), help)
 	w.read_aloud.configure(str(item.id) + ":" + str(w.page), page_text)
-	disclosure("Magsanay bumasa · opsyonal", "ReadingHelp", func():
-		var practice := preload("res://scripts/ReadAloudPanel.gd").new()
-		w.body.add_child(practice)
-		practice.build(w, w.read_aloud), help)
+	disclosure("Tulong sa pagbasa", "ReadingHelpOptions", func():
+		if not item.content.glossary.is_empty():
+			_reader_glossary(w.body, item.content.glossary)
+		disclosure("Magsanay bumasa · opsyonal", "ReadingHelp", func():
+			var practice := preload("res://scripts/ReadAloudPanel.gd").new()
+			w.body.add_child(practice)
+			practice.build(w, w.read_aloud)))
+	_reader_footer(page_count)
+
+
+func _reader_glossary(host: VBoxContainer, glossary: Array) -> void:
+	disclosure("Kahulugan ng mga salita", "ReadingGlossary", func():
+		for word in glossary:
+			var definition: Button = w.button(word.word, w.notify.bind(word.meaning, "information", word.word), true, w.body)
+			definition.accessibility_name = word.word + " · kahulugan"
+			definition.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			definition.custom_minimum_size.y = 48
+			definition.set_meta("audio_cue", "word-reveal"), host)
+
+
+func _reader_previous(parent: Node) -> Button:
+	var previous: Button = w.button("Nakaraan", w.turn_page.bind(w.page - 1), true, parent)
+	previous.name = "ReaderPrevious"
+	previous.accessibility_name = "Nakaraang pahina"
+	UiIcon.button(previous, UiIcon.BACK, 16)
+	previous.custom_minimum_size.y = 48
+	previous.set_meta("audio_silent", true)
+	return previous
+
+
+func _reader_footer(page_count: int) -> void:
+	var actions: HBoxContainer = w.shell.build_student_reader_footer()
+	if page_count > 1:
+		var previous := _reader_previous(actions)
+		previous.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		previous.size_flags_vertical = Control.SIZE_FILL
+		previous.set_meta("wrap_text", false)
+		previous.autowrap_mode = TextServer.AUTOWRAP_OFF
+		previous.set_meta("blocked", w.page == 0)
+		previous.disabled = w.page == 0
+	var last: bool = w.page == page_count - 1
+	var label := "Tapos ko nang basahin" if last else "Susunod na pahina"
+	var action: Callable = w.complete_reading if last else w.turn_page.bind(w.page + 1)
+	var forward := _entry_action(actions, label, action)
+	forward.name = "ReaderFinish" if last else "ReaderNext"
+	forward.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	forward.size_flags_stretch_ratio = 1.65
+	if not last:
+		forward.set_meta("audio_silent", true)
 
 func score_bar(parent: VBoxContainer, title: String, score: int, total: int) -> void:
 	if total <= 0:
@@ -567,13 +837,21 @@ func progress() -> void:
 			if pending:
 				detail = detail + " · Naghihintay ng sync" if confirmed or not reading.complete else "Natapos sa device · Naghihintay ng sync"
 			reading_count += int(confirmed)
-			reading_rows.append({"title":title, "detail":detail})
+			var saved: bool = reading.has("lesson_id") and not reading.complete and not confirmed
+			var action := Callable()
+			if w._home_reading_available(item):
+				action = w.open_lesson.bind(item, saved)
+			reading_rows.append({
+				"key": "reading:" + str(item.id), "title": title, "detail": detail,
+				"started": confirmed or reading.has("lesson_id"), "saved": saved, "action": action,
+				"pending": pending, "date": _progress_date(reading), "icon": "lessons",
+			})
 		if not legacy.is_empty() or not content.get("questions", []).is_empty():
 			has_games = true
 			var id := str(legacy.get("id", ""))
 			if not id.is_empty():
 				assessment_indexes[id] = assessment_rows.size()
-			assessment_rows.append(_progress_assessment("Pili-salita · " + title, legacy))
+			assessment_rows.append(_progress_result(item, {}, "Pili-salita", legacy, true))
 
 	for record in w.data.get("activity_attempts", []):
 		var item: Dictionary = publications_by_id.get(record.get("lesson_id"), {})
@@ -582,27 +860,19 @@ func progress() -> void:
 		has_games = true
 		var mode := str(record.get("mode", ""))
 		var game_title: String = w.activity_ui.NAMES.get(mode, "Laro")
-		var title := _progress_game_title(game_title, str(item.content.title))
+		var activity := _progress_match_activity(item, record)
+		var row := _progress_result(item, activity, game_title, record)
 		if record.get("kind") == "practice":
-			var detail := "Natapos ang pagsasanay · Walang marka" if record.get("complete", false) else "Hindi pa natapos · Walang marka"
-			if record.get("pending_sync", false):
-				detail += " · Naghihintay ng sync"
-			if mode == "flashcard":
-				detail += "\nSariling pagtataya · Walang pagsusulit"
-			practice_rows.append({"title":title, "detail":detail})
+			practice_rows.append(row)
 			continue
-		var row := _progress_assessment(title, record)
-		var activity_id := str(record.get("activity_id", ""))
-		if activity_id.is_empty():
-			var matching: Array = item.content.get("activities", []).filter(func(activity): return activity.get("mode") == mode)
-			if matching.size() == 1:
-				activity_id = str(matching[0].id)
+		var activity_id := str(activity.get("id", record.get("activity_id", "")))
 		if not activity_id.is_empty():
 			authored_results[[record.lesson_id, activity_id]] = true
 		var id := str(record.get("id", ""))
 		if not id.is_empty() and assessment_indexes.has(id):
 			var index: int = assessment_indexes[id]
-			if row.confirmed and not assessment_rows[index].confirmed:
+			var existing := assessment_rows[index]
+			if row.confirmed and (not existing.confirmed or (row.reviewable and not existing.reviewable)):
 				assessment_rows[index] = row
 			continue
 		if not id.is_empty():
@@ -612,90 +882,194 @@ func progress() -> void:
 	for item in publications:
 		for activity in item.content.get("activities", []):
 			var mode := str(activity.get("mode", ""))
-			if Progression.practice_only(activity) or authored_results.has([item.id, activity.id]):
+			if mode in ["flashcard", "typing"] or authored_results.has([item.id, activity.id]):
 				continue
 			var game_title: String = w.activity_ui.NAMES.get(mode, "Laro")
-			assessment_rows.append(_progress_assessment(_progress_game_title(game_title, str(item.content.title)), {}))
+			assessment_rows.append(_progress_result(item, activity, game_title, {}))
 
 	var assessment_count := 0
 	for row in assessment_rows:
 		assessment_count += int(row.confirmed)
-	if publications.is_empty():
-		var empty := section("")
-		_progress_section_title(empty, "Wala pang ibinahaging gawain")
-		copy(empty, "Dito lilitaw ang mga tala kapag nagbahagi ang guro ng gawain.", _progress_size())
-	else:
-		_progress_summary(reading_count, assessment_count)
+	_progress_summary(reading_count, reading_rows.size(), assessment_count)
+	var assessments := _progress_ordered(assessment_rows)
+	var featured := {}
+	for result in assessments:
+		if result.confirmed and result.reviewable:
+			featured = result
+			break
+	if featured.is_empty():
+		for reading in _progress_ordered(reading_rows):
+			if reading.saved and reading.action.is_valid():
+				featured = reading
+				break
+	if not featured.is_empty():
+		_progress_feature(featured)
+	elif publications.is_empty():
+		copy(w.body, "Dito lilitaw ang mga tala kapag nagbahagi ang guro ng gawain.", _progress_size())
+
 	_progress_connection()
+	_progress_section_title(w.body, "Mga tala")
+	var records := reading_rows + assessment_rows + practice_rows
+	var recent := _progress_ordered(records.filter(func(entry): return entry.started and entry.key != featured.get("key", "")))
+	_progress_rows(w.body, recent.slice(0, 2), "Wala pang naitalang gawain." if featured.is_empty() else "", "recent")
+	if not records.is_empty():
+		disclosure("Tingnan lahat ng tala", "ProgressAllRecords", func():
+			_progress_group("Pagbasa", "ProgressReading", _progress_ordered(reading_rows), "Wala pang babasahing ibinahagi.")
+			_progress_group("Unang pagtataya", "ProgressAssessments", assessments, "Wala pang resulta ng unang pagtataya.")
+			_progress_group("Pagsasanay", "ProgressPractice", _progress_ordered(practice_rows), "Wala pang naitalang pagsasanay."))
+	if featured.is_empty() and has_games:
+		_entry_action(w.body, "Pumunta sa Laro", func(): w.navigate(2)).name = "ProgressGoToGames"
+	var medal := preload("res://assets/workspace/notification-icons/achievement.png")
+	var rewards := disclosure("Mga nakamit", "ProgressAchievements", _progress_rewards, null, null, medal)
+	rewards.name = "ProgressRewards"
 
-	var readings := _progress_section("Pagbasa", "ProgressReading")
-	_progress_rows(readings, reading_rows, "Wala pang babasahing ibinahagi.")
-	if not reading_rows.is_empty():
-		copy(readings, "Tala ito ng pagbasa. Walang marka para rito.", _progress_size())
 
-	var assessments := _progress_section("Unang pagtataya", "ProgressAssessments")
-	# Recorded and pending results appear together, ahead of activities with no result yet.
-	var displayed := assessment_rows.filter(func(row): return row.started)
-	displayed.append_array(assessment_rows.filter(func(row): return not row.started))
-	_progress_rows(assessments, displayed, "Wala pang resulta ng unang pagtataya.")
-
-	var practices := _progress_section("Pagsasanay", "ProgressPractice")
-	_progress_rows(practices, practice_rows, "Wala pang naitalang pagsasanay.")
-	if has_games:
-		_entry_action(w.body, "Pumunta sa Larô", func(): w.navigate(2)).name = "ProgressGoToGames"
-
-	var rewards := _progress_section("Mga bituin at XP", "ProgressRewards")
+func _progress_rewards() -> void:
+	var rewards: VBoxContainer = w.body
 	var totals := confirmed_totals()
-	copy(rewards, "Antas %d · %d XP · %d bituin" % [totals.level, totals.xp, totals.stars], 23 if w.large_text else 20, Color("3e304c"))
+	var summary := VBoxContainer.new()
+	summary.add_theme_constant_override("separation", 3)
+	rewards.add_child(summary)
+	var heading := copy(summary, "Antas %d · %d XP · %d bituin" % [totals.level, totals.xp, totals.stars], 23 if w.large_text else 20, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
 	@warning_ignore("integer_division")
 	var remaining: int = int(totals.xp_remaining) / Progression.XP_PER_COMPLETION
-	copy(rewards, "%d pang pagbasa o pagtataya para maabot ang Antas %d." % [remaining, totals.level + 1], _progress_size())
+	copy(summary, "%d pang pagbasa o pagtataya para maabot ang Antas %d." % [remaining, totals.level + 1], _progress_size(), HOME_MUTED)
 	disclosure("Paano nakukuha ang mga gantimpala?", "ProgressRewardRules", func():
-		copy(w.body, "Sa unang pagtataya nakukuha ang mga bituin. Makakakuha ng 3 bituin sa %d%% pataas, 2 mula %d%% hanggang bago %d%%, at 1 sa mas mababa sa %d%%." % [
+		copy(w.body, "Maaaring mapataas sa pagsasanay ang bituin ng bawat pagtataya. Makakakuha ng 3 bituin sa %d%% pataas, 2 mula %d%% hanggang bago %d%%, at 1 sa mas mababa sa %d%%." % [
 			Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT, Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT], _progress_size())
 		copy(w.body, "%d XP sa unang pagkumpleto ng bawat pagbasa at bawat may-markang pagtataya. Madaragdag ang gantimpala kapag nakumpirma ang tala." % Progression.XP_PER_COMPLETION, _progress_size())
 	, rewards)
-	w.show_achievements()
+	w.show_achievements(true)
 
 
-func _progress_assessment(title: String, record: Dictionary) -> Dictionary:
+func _progress_match_activity(item: Dictionary, record: Dictionary) -> Dictionary:
+	var activity_id := str(record.get("activity_id", ""))
+	var matches: Array = item.content.get("activities", []).filter(func(activity):
+		return activity.get("mode") == record.get("mode") if activity_id.is_empty() else activity.get("id") == activity_id)
+	return matches[0] if matches.size() == 1 else {}
+
+
+func _progress_result(item: Dictionary, activity: Dictionary, game_title: String, record: Dictionary, legacy := false) -> Dictionary:
 	var pending: bool = record.get("pending_sync", false)
+	var complete: bool = record.get("complete", false)
+	var practice: bool = record.get("kind") == "practice"
 	var total := Progression.points_possible(record)
-	var confirmed: bool = not pending and record.get("complete", false) and record.get("score") != null and total > 0
+	var confirmed: bool = not practice and not pending and complete and record.get("score") != null and total > 0
 	var detail := "Hindi pa naitala"
 	if pending:
 		detail = "Naka-save sa device · Naghihintay ng sync"
 	elif confirmed:
 		detail = Presentation.score_text(int(record.score), total)
-	elif not record.is_empty() and not record.get("complete", false):
+	elif not record.is_empty() and not complete:
 		detail = "Hindi pa natapos"
-	return {"title":title, "detail":detail, "started":not record.is_empty(), "confirmed":confirmed,
-		"score":int(record.score) if confirmed else 0, "total":total}
+	elif complete:
+		detail = "Natapos ang pagsasanay" if practice else "Wala pang marka"
+	if practice:
+		detail += " · Walang marka"
+		if record.get("mode") == "flashcard":
+			detail += "\nSariling pagtataya"
+	var prompts: Array = item.content.get("questions", []) if legacy else activity.get("items", [])
+	var answers: Array = record.get("answers", [])
+	var same_revision := int(item.get("lesson_revision", 1)) == int(record.get("lesson_revision", 1))
+	var reviewable: bool = complete and not pending and same_revision and not item.get("_unavailable", false) and not answers.is_empty() and answers.size() <= prompts.size()
+	if reviewable:
+		reviewable = Progression.locked_prerequisite(w.data, item.id).is_empty()
+	var title := _progress_game_title(game_title, str(item.content.title))
+	var action := Callable()
+	if reviewable:
+		action = w.open_recorded_result.bind(item, activity, record)
+	elif confirmed:
+		action = func(): w.notify(detail, "information", title)
+	var key := "result:" + str(record.get("id", ""))
+	if record.get("id", "") == "":
+		key = JSON.stringify(["result", item.id, activity.get("id", record.get("mode", "legacy")), practice, _progress_date(record)])
+	return {
+		"key": key, "title": title, "detail": detail, "started": not record.is_empty(),
+		"confirmed": confirmed, "reviewable": reviewable, "pending": pending,
+		"game": game_title, "publication": str(item.content.title), "icon": "games",
+		"date": _progress_date(record), "action": action, "score": int(record.get("score", 0)) if confirmed else 0, "total": total,
+	}
+
+
+func _progress_date(record: Dictionary) -> String:
+	var date = record.get("completed_at") if record.get("completed_at") else record.get("updated_at")
+	return str(date) if date else ""
+
+
+func _progress_ordered(rows: Array) -> Array:
+	# Preserve publication order for records that predate timestamps.
+	var indexes := range(rows.size())
+	indexes.sort_custom(func(first, second):
+		var a: Dictionary = rows[first]
+		var b: Dictionary = rows[second]
+		if a.started != b.started:
+			return a.started
+		if a.date != b.date:
+			return a.date > b.date
+		return first < second)
+	return indexes.map(func(index): return rows[index])
 
 
 func _progress_game_title(game: String, publication: String) -> String:
 	return game if game == publication else game + " · " + publication
 
 
-func _progress_summary(reading_count: int, assessment_count: int) -> void:
-	var summary := section("")
-	summary.get_parent().name = "ProgressSummary"
-	var grid := GridContainer.new()
-	grid.add_theme_constant_override("h_separation", 16)
-	grid.add_theme_constant_override("v_separation", 12)
-	summary.add_child(grid)
-	for metric in [[reading_count, "Natapos na pagbasa", "ProgressReadingCount"],
-			[assessment_count, "Kumpirmadong unang pagtataya", "ProgressAssessmentCount"]]:
-		var column := VBoxContainer.new()
-		column.name = metric[2]
-		column.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		column.add_theme_constant_override("separation", 3)
-		grid.add_child(column)
-		_compact_title(column, str(metric[0]))
-		copy(column, metric[1], _progress_size(), Color("61516d"))
-	var fit := func(): grid.columns = 2 if not w.large_text and grid.size.x >= 290 else 1
-	grid.resized.connect(fit)
-	fit.call()
+func _progress_summary(reading_count: int, reading_total: int, assessment_count: int) -> void:
+	var summary := VBoxContainer.new()
+	summary.name = "ProgressSummary"
+	summary.add_theme_constant_override("separation", 4)
+	w.body.add_child(summary)
+	var heading := copy(summary, "Progreso", 27 if w.large_text else 25, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	copy(summary, "Klase: " + str(w.selected_class.get("name", "")), _progress_size(), HOME_MUTED)
+	for metric in [
+		[UiIcon.BOOKMARK, "%d sa %d pagbasa ang natapos" % [reading_count, reading_total] if reading_total else "Wala pang ibinahaging pagbasa", "ProgressReadingCount"],
+		[UiIcon.CHECK, ("%d naitalang pagtataya" if w.large_text else "%d unang pagtataya ang naitala") % assessment_count, "ProgressAssessmentCount"],
+	]:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 8)
+		summary.add_child(line)
+		line.add_child(UiIcon.art(metric[0], 20))
+		var words := copy(line, metric[1], _progress_size(), HOME_INK)
+		words.name = metric[2]
+		words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if metric[2] == "ProgressAssessmentCount":
+			words.accessibility_name = "%d unang pagtataya ang naitala" % assessment_count
+
+
+func _progress_feature(entry: Dictionary) -> void:
+	var result: bool = entry.get("reviewable", false)
+	var panel := section("")
+	var surface := panel.get_parent() as PanelContainer
+	surface.name = "ProgressFeatured"
+	surface.add_theme_stylebox_override("panel", w.shell.home_box(Color("eee4fa"), Color.TRANSPARENT, 16, 0, 10))
+	panel.add_theme_constant_override("separation", 5)
+	var top := HBoxContainer.new()
+	top.add_theme_constant_override("separation", 8)
+	panel.add_child(top)
+	var words := VBoxContainer.new()
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	words.add_theme_constant_override("separation", 1)
+	top.add_child(words)
+	copy(words, "Unang pagtataya" if result else "Naka-save na pagbasa", 16 if w.large_text else 14, HOME_MUTED)
+	var title := copy(words, entry.game if result else entry.title, 22 if w.large_text else 23, HOME_INK)
+	title.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	if not w.large_text:
+		top.add_child(w.shell.home_art("workspace/nav-%s-v1.webp" % entry.icon, Vector2(44, 44)))
+	if result and entry.game != entry.publication:
+		var publication := copy(panel, entry.publication, _progress_size(), HOME_INK)
+		publication.max_lines_visible = 1
+		publication.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	if result:
+		var score := copy(panel, "%d sa %d" % [entry.score, entry.total], 21 if w.large_text else 23, HOME_INK)
+		score.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	else:
+		copy(panel, entry.detail, _progress_size(), HOME_INK)
+	var target := _entry_action(panel, "Balikan ang resulta" if result else "Ituloy ang pagbasa", func(): pass)
+	target.name = "ProgressPrimaryAction"
+	target.accessibility_name = "%s. %s. %s." % [target.text, entry.title, entry.detail]
+	_bind_progress_entry(target, entry, "featured")
 
 
 func _progress_connection() -> void:
@@ -710,7 +1084,8 @@ func _progress_connection() -> void:
 		var error: String = store.storage_error if not store.storage_error.is_empty() else store.download_error
 		if not error.is_empty():
 			copy(w.body, error, _progress_size())
-		w.button("Suriin at mag-sync muli", w.retry_sync, true).name = "ProgressSync"
+		if store.offline or store.waiting_count() > 0 or not error.is_empty() or not store.state.get("conflicts", []).is_empty():
+			w.button("Suriin at mag-sync muli", w.retry_sync, true).name = "ProgressSync"
 	if Backend.fixture_mode:
 		w.label("LOCAL FIXTURE · FICTIONAL CONTENT", 18, w.accent())
 
@@ -719,11 +1094,13 @@ func _progress_size() -> int:
 	return 19 if w.large_text else 15
 
 
-func _progress_section(title: String, node_name: String) -> VBoxContainer:
-	var contents := section("")
-	contents.get_parent().name = node_name
+func _progress_group(title: String, node_name: String, rows: Array, empty_message: String) -> void:
+	var contents := VBoxContainer.new()
+	contents.name = node_name
+	contents.add_theme_constant_override("separation", 5)
+	w.body.add_child(contents)
 	_progress_section_title(contents, title)
-	return contents
+	_progress_rows(contents, rows, empty_message, node_name)
 
 
 func _progress_section_title(parent: Node, title: String) -> void:
@@ -731,25 +1108,62 @@ func _progress_section_title(parent: Node, title: String) -> void:
 	heading.add_theme_font_override("font", preload("res://scripts/Typography.gd").font("heading", 2.0))
 
 
-func _progress_rows(parent: VBoxContainer, rows: Array, empty_message: String) -> void:
+func _progress_rows(parent: VBoxContainer, rows: Array, empty_message: String, group: String) -> void:
 	if rows.is_empty():
-		copy(parent, empty_message, _progress_size())
+		if not empty_message.is_empty():
+			copy(parent, empty_message, _progress_size())
 		return
-	for index in rows.size():
-		var row: Dictionary = rows[index]
-		if index > 0:
-			var divider := ColorRect.new()
-			divider.color = Color("e5dac6")
-			divider.custom_minimum_size.y = 1
-			divider.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			parent.add_child(divider)
-		var entry := VBoxContainer.new()
-		entry.add_theme_constant_override("separation", 4)
-		parent.add_child(entry)
-		copy(entry, row.title, 21 if w.large_text else 17, Color("3e304c"))
-		copy(entry, row.detail, _progress_size())
-		if row.get("confirmed", false):
-			score_bar(entry, row.title, row.score, row.total)
+	var list := _laro_list(parent)
+	for entry in rows:
+		if entry.action.is_valid():
+			var target := row("", entry.title, entry.detail, func(): pass, list, false, "", false, entry.icon, {"divider": true})
+			_bind_progress_entry(target, entry, group)
+			continue
+		var static_words := VBoxContainer.new()
+		static_words.add_theme_constant_override("separation", 3)
+		list.add_child(static_words)
+		copy(static_words, entry.title, 21 if w.large_text else 17, HOME_INK)
+		copy(static_words, entry.detail, _progress_size())
+		list.add_child(_reading_divider())
+
+
+func _bind_progress_entry(target: Button, entry: Dictionary, group: String) -> void:
+	target.set_meta("progress_key", entry.key)
+	target.set_meta("progress_group", group)
+	target.pressed.connect(func():
+		if w.route != "progress":
+			return
+		var position := {
+			"key": entry.key, "group": group, "scroll": w.shell.scroll.scroll_vertical,
+			"row_y": _aralin_row_y(target), "focus": target.has_focus(),
+		}
+		progress_return = position
+		await entry.action.call()
+		if w.route == "progress":
+			progress_return.clear())
+
+
+func restore_progress_position() -> void:
+	var position := progress_return.duplicate()
+	progress_return.clear()
+	var body: VBoxContainer = w.body
+	var pane: ScrollContainer = w.shell.scroll
+	await w.get_tree().process_frame
+	await w.get_tree().process_frame
+	if position.is_empty() or not is_instance_valid(body) or body != w.body or w.route != "progress":
+		return
+	var target: Button
+	for button in body.find_children("*", "Button", true, false):
+		if button.is_visible_in_tree() and button.get_meta("progress_key", "") == position.key:
+			target = button
+			if button.get_meta("progress_group", "") == position.group:
+				break
+	var offset: int = position.scroll
+	if target:
+		offset += roundi(_aralin_row_y(target) - float(position.row_y))
+		if position.focus:
+			Motion.transfer_focus(target)
+	pane.scroll_vertical = offset
 
 func game_heading(title: String, context := "") -> VBoxContainer:
 	var group := VBoxContainer.new()
@@ -761,16 +1175,121 @@ func game_heading(title: String, context := "") -> VBoxContainer:
 		copy(group, context, 19 if w.large_text else 16, Color("61516d"))
 	return group
 
-func game_round(publication: String, position: String, completed: int, total: int) -> VBoxContainer:
+func game_round(position: String, completed: int, total: int) -> VBoxContainer:
+	if not w.student_game_detail():
+		var preview_heading := game_heading(str(w.lesson.content.title), position)
+		preview_heading.add_theme_constant_override("separation", 7)
+		preview_heading.get_child(0).add_theme_font_size_override("font_size", 27 if w.large_text else 22)
+		w.activity_progress(completed, total, preview_heading)
+		return preview_heading
+	w.body.add_theme_constant_override("separation", 8)
 	var group := VBoxContainer.new()
 	group.name = "GameHeading"
-	group.add_theme_constant_override("separation", 7)
+	group.add_theme_constant_override("separation", 4)
 	w.body.add_child(group)
-	var lesson_title := _compact_title(group, publication)
-	lesson_title.add_theme_font_size_override("font_size", 27 if w.large_text else 22)
-	copy(group, position, 19 if w.large_text else 16, Color("583b79"))
+	var status := HBoxContainer.new()
+	status.name = "GameRoundStatus"
+	status.add_theme_constant_override("separation", 9)
+	group.add_child(status)
+	var text := copy(status, position, 19 if w.large_text else 18, Color("583b79"))
+	text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	w.activity_progress(completed, total, group)
 	return group
+
+
+func game_emblem(parent: Control, mode: String, width: int) -> TextureRect:
+	var icon := UiIcon.art(GameIcons.for_mode(mode), width)
+	icon.name = "GameEmblem"
+	parent.add_child(icon)
+	return icon
+
+
+func game_surface(texture: Texture2D, edge: Vector2, inset: Vector2) -> StyleBoxTexture:
+	var face := StyleBoxTexture.new()
+	face.texture = texture
+	for side in [SIDE_LEFT, SIDE_RIGHT, SIDE_TOP, SIDE_BOTTOM]:
+		var horizontal: bool = side == SIDE_LEFT or side == SIDE_RIGHT
+		face.set_texture_margin(side, edge.x if horizontal else edge.y)
+		face.set_content_margin(side, inset.x if horizontal else inset.y)
+	return face
+
+func prepare_game_animatic(route: String) -> void:
+	if game_animatic_route != route:
+		game_animatic_route = route
+		game_animatic_key = ""
+		game_animatic_started = -1
+
+
+func _game_character(name: String, fallback: String, dimensions: Vector2) -> TextureRect:
+	var path := "workspace/games/" + name.to_snake_case() + "-"
+	var animated := ResourceLoader.exists("res://assets/" + path + "1.png")
+	var art: TextureRect = w.shell.home_art(path + "1.png" if animated else fallback, dimensions)
+	art.name = name
+	art.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	if animated:
+		var key := "%s:%s:%s" % [name, w.lesson.get("id", ""), w.activity_ui.activity.get("id", "")]
+		if game_animatic_key != key:
+			game_animatic_key = key
+			game_animatic_started = Time.get_ticks_msec()
+		var resting: Texture2D = w.shell.home_texture(path + "3.png")
+		var middle: Texture2D = w.shell.home_texture(path + "2.png")
+		var poses: Array[Texture2D] = [art.texture, middle, resting]
+		art.ready.connect(_loop_game_poses.bind(art, poses, game_animatic_started), CONNECT_ONE_SHOT)
+	return art
+
+
+func _loop_game_poses(art: TextureRect, poses: Array[Texture2D], started: int) -> void:
+	var timer := Timer.new()
+	timer.one_shot = true
+	art.add_child(timer)
+	var end_times := [750, 1350, 2500]
+	var update := func():
+		if Motion.reduced():
+			timer.stop()
+			art.texture = poses[2]
+			return
+		if not Motion.active:
+			art.texture = poses[2]
+			timer.start(0.2)
+			return
+		var phase := posmod(Time.get_ticks_msec() - started, int(end_times.back()))
+		var index := 0 if phase < end_times[0] else (1 if phase < end_times[1] else 2)
+		art.texture = poses[index]
+		timer.start((int(end_times[index]) - phase) / 1000.0)
+	timer.timeout.connect(update)
+	Motion.preference_changed.connect(update)
+	art.tree_exiting.connect(func(): Motion.preference_changed.disconnect(update), CONNECT_ONE_SHOT)
+	update.call()
+
+
+func game_instructions(instructions: String, narration: String) -> void:
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 10)
+	w.body.add_child(line)
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", 5)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(words)
+	copy(words, "Panuto", 22 if w.large_text else 20, HOME_INK)
+	if not instructions.is_empty():
+		copy(words, instructions, 19 if w.large_text else 16, HOME_INK)
+	line.add_child(_game_character("LeinPanuto", "workspace/classmates/lein.webp",
+		Vector2(72, 92) if w.large_text else Vector2(98, 116)))
+	w.narration_control("Pakinggan", narration, w.body)
+
+
+func game_text_action(parent: VBoxContainer, caption: String, action: Callable) -> Button:
+	var control: Button = w.button(caption, action, true, parent)
+	control.add_theme_font_size_override("font_size", 18 if w.large_text else 17)
+	var normal: StyleBoxFlat = w.shell.home_box(Color.TRANSPARENT, Color.TRANSPARENT, 10, 0, 3)
+	var pressed: StyleBoxFlat = w.shell.home_box(Color("eee2ff"), Color.TRANSPARENT, 10, 0, 3)
+	control.add_theme_stylebox_override("normal", normal)
+	control.add_theme_stylebox_override("hover", pressed)
+	control.add_theme_stylebox_override("pressed", pressed)
+	control.add_theme_stylebox_override("hover_pressed", pressed)
+	return control
+
 
 func game_panel(title: String, detail: String) -> VBoxContainer:
 	var panel := section("")
@@ -779,7 +1298,19 @@ func game_panel(title: String, detail: String) -> VBoxContainer:
 		copy(panel, detail, 19 if w.large_text else 16)
 	return panel
 
-func game_prompt(prompt: String, instructions: String) -> void:
+func game_prompt(prompt: String, instructions: String, emblem := "", compact := false) -> void:
+	if w.student_game_detail():
+		var layout := VBoxContainer.new()
+		layout.add_theme_constant_override("separation", 5)
+		w.body.add_child(layout)
+		if not emblem.is_empty():
+			var art := game_emblem(layout, emblem, 48 if w.large_text else 64)
+			art.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+		var question := copy(layout, prompt, 24 if compact else (26 if w.large_text else 28), HOME_INK)
+		question.add_theme_font_override("font", HEADING.font("heading", 1.8))
+		if not instructions.is_empty():
+			copy(layout, instructions, 17 if w.large_text else 15, HOME_MUTED)
+		return
 	var panel := section("")
 	var face: StyleBoxFlat = w.shell.home_box(Color("f2e9fc"), Color("d2bce9"), 18, 0, 16)
 	face.border_width_left = 4
@@ -816,131 +1347,244 @@ func game_saved_panel() -> void:
 	game_panel("Naka-save sa device", "Makukuha ang resulta pagkatapos mag-sync.")
 
 func result_heading(detail: String) -> void:
-	var panel := section("")
-	var face: StyleBoxFlat = w.shell.home_box(Color("f8efff"), Color("dbc8ef"), 18, 0, 16)
-	(panel.get_parent() as PanelContainer).add_theme_stylebox_override("panel", face)
-	var courtyard: TextureRect = w.shell.home_art("entry/school-courtyard-v1.webp", Vector2(0, 96))
-	courtyard.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	courtyard.clip_contents = true
-	panel.add_child(courtyard)
-	var addie: TextureRect = w.shell.home_art("workspace/addie.png", Vector2(84, 84))
-	addie.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
-	addie.offset_left = -42
-	addie.offset_top = -42
-	addie.offset_right = 42
-	addie.offset_bottom = 42
-	courtyard.add_child(addie)
-	_compact_title(panel, "Natapos mo ang laro!")
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 10)
+	w.body.add_child(line)
+	var words := VBoxContainer.new()
+	words.add_theme_constant_override("separation", 6)
+	words.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	line.add_child(words)
+	var heading := _compact_title(words, "Natapos mo ang laro!")
+	heading.add_theme_font_size_override("font_size", 27 if w.large_text else 29)
+	copy(words, detail, 20 if w.large_text else 18, Color("51317f"))
+	line.add_child(_game_character("AddieResulta", "workspace/addie.png",
+		Vector2(76, 94) if w.large_text else Vector2(104, 120)))
 	var publication := str(w.lesson.get("content", {}).get("title", ""))
 	if not publication.is_empty():
-		copy(panel, publication, 19 if w.large_text else 16, Color("584864"))
-	copy(panel, detail, 22 if w.large_text else 18, Color("51317f"))
+		copy(w.body, publication, 17 if w.large_text else 15, HOME_MUTED)
+	w.body.add_child(_reading_divider())
 
 func gallery() -> void:
-	var groups := [[], []]
+	var class_id: String = str(w.selected_class.get("id", ""))
+	if laro_class_id != class_id:
+		reset_laro()
+		laro_class_id = class_id
+	w.body.add_theme_constant_override("separation", 10)
+	var ready: Array[Dictionary] = []
+	var blocked: Array[Dictionary] = []
+	var completed: Array[Dictionary] = []
 	var missing: Array[Dictionary] = []
 	var featured: Dictionary = {}
 	var offline: bool = Backend.offline_enabled() and Backend.offline_store.offline
 	for item in w.data.get("lessons", []):
+		var content: Dictionary = item.content
+		var standalone: bool = content.get("kind", "lesson") == "game"
 		if item.get("_unavailable", false):
-			if item.get("_has_games", false) or item.content.get("kind") == "game":
-				missing.append(item)
+			if item.get("_has_games", false) or standalone:
+				missing.append({
+					"key": JSON.stringify([item.id, "download"]),
+					"title": str(content.title), "detail": "Kumonekta para mag-download",
+					"action": w.show_missing_download, "opens_download": true,
+				})
 			continue
-		var entries: Array[Dictionary] = []
 		var prerequisite := Progression.locked_prerequisite(w.data, item.id)
-		var read: bool = item.content.get("kind", "lesson") == "game" or w.reading_for(item.id).complete
-		if not item.content.questions.is_empty():
-			entries.append(_game_entry(item, {}, prerequisite, read, offline))
-		for activity in item.content.get("activities", []):
-			entries.append(_game_entry(item, activity, prerequisite, read, offline))
-		for entry in entries:
-			groups[1 if entry.practice else 0].append(entry)
-			if featured.is_empty() and entry.playable and not entry.complete:
-				featured = entry
-
+		if prerequisite.is_empty() and not standalone and not w.reading_for(item.id).complete:
+			prerequisite = item
+		var activities: Array = content.get("activities", []).duplicate()
+		if not content.get("questions", []).is_empty():
+			activities.push_front({})
+		for activity in activities:
+			var entry := _game_entry(item, activity, prerequisite, offline)
+			if not prerequisite.is_empty():
+				blocked.append(entry)
+			elif entry.complete:
+				completed.append(entry)
+			else:
+				ready.append(entry)
+				if featured.is_empty() or entry.priority < featured.priority:
+					featured = entry
 	if not featured.is_empty():
-		var panel := section("")
-		copy(panel, "Susunod na laro", 18 if w.large_text else 15, Color("61516d"))
-		_compact_title(panel, featured.title)
-		copy(panel, featured.publication, 19 if w.large_text else 16)
-		if featured.offline_timed:
-			copy(panel, "Kailangan ng internet sa unang pagtataya.", 18 if w.large_text else 15)
-		var target := _entry_action(panel, featured.caption, featured.action)
-		target.name = "LaroFeatured"
-		target.accessibility_name = "%s. %s. %s." % [featured.caption, featured.title, featured.publication]
-		if featured.offline_timed:
-			target.accessibility_name += " Kailangan ng internet sa unang pagtataya."
+		ready.erase(featured)
+	elif not blocked.is_empty():
+		featured = blocked.pop_front()
+	elif not missing.is_empty():
+		featured = missing.pop_front()
+	if not featured.is_empty():
+		_laro_feature(featured)
 
-	for item in missing:
-		var caption := "Kumonekta para mag-download"
-		var target := row("", str(item.content.title), caption, w.show_missing_download, w.body, false, "", false, "games")
-		target.name = "LaroDownload"
-		target.accessibility_name = "%s. %s." % [caption, item.content.title]
-
-	for index in groups.size():
-		var entries: Array = groups[index]
-		if entries.is_empty():
-			continue
-		copy(w.body, "Subukan ang natutuhan" if index == 0 else "Magsanay sa sarili mong bilis", 21 if w.large_text else 18, Color("3e304c"))
-		var list := VBoxContainer.new()
-		list.name = "AssessmentGames" if index == 0 else "PracticeGames"
-		list.add_theme_constant_override("separation", 0)
-		w.body.add_child(list)
-		for playable in [true, false]:
-			for entry in entries:
-				if entry.playable == playable:
-					var target := row("", entry.title, entry.publication + "\n" + entry.status, entry.action, list, entry.locked, "", false, "games")
-					target.name = "LaroGame%d" % (list.get_child_count())
-
-	if groups[0].is_empty() and groups[1].is_empty() and missing.is_empty():
+	if not ready.is_empty():
+		copy(w.body, "Handa nang laruin", 22 if w.large_text else 20, HOME_INK)
+		var list := _laro_list(w.body)
+		list.name = "LaroReady"
+		for index in ready.size():
+			var target := _laro_row(list, ready[index], "games")
+			target.name = "LaroGame%d" % (index + 1)
+	if not blocked.is_empty():
+		_laro_group("Kailangan munang basahin", "LaroReading", blocked, UiIcon.LOCK)
+	if not missing.is_empty():
+		_laro_group("Kailangan pang i-download", "LaroDownloads", missing, UiIcon.RETRY)
+	if not completed.is_empty():
+		var returning_to_result := completed.any(func(entry): return entry.key == laro_return.get("key", ""))
+		if returning_to_result:
+			laro_groups["LaroCompleted"] = true
+		_laro_group("Balikan ang mga laro", "LaroCompleted", completed, UiIcon.CHECK, featured.is_empty())
+	if featured.is_empty() and completed.is_empty():
 		var empty := section("Wala pang larong ibinahagi")
 		copy(empty, "Dito lilitaw ang mga larong ibabahagi ng iyong guro.", 19 if w.large_text else 16)
 
-func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionary, read: bool, offline: bool) -> Dictionary:
+
+func _laro_feature(entry: Dictionary) -> void:
+	var panel := section("")
+	var face: StyleBoxFlat = w.shell.home_box(Color("f0e7fb"), Color.TRANSPARENT, 16, 0, 12)
+	(panel.get_parent() as PanelContainer).add_theme_stylebox_override("panel", face)
+	panel.add_theme_constant_override("separation", 5)
+	if entry.get("resumable", false):
+		copy(panel, "Nasimulan na", 17 if w.large_text else 15, HOME_MUTED)
+	var title_line := HBoxContainer.new()
+	title_line.add_theme_constant_override("separation", 8)
+	panel.add_child(title_line)
+	var symbol := GameIcons.for_mode(entry.get("mode", ""))
+	var title := copy(title_line, entry.title, 24 if w.large_text else 23, HOME_INK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	if symbol:
+		title_line.add_child(UiIcon.art(symbol, 34 if w.large_text else 46))
+	copy(panel, entry.detail, 17 if w.large_text else 15, HOME_MUTED)
+	var target := _entry_action(panel, entry.get("caption", "I-download ang laro"), _open_laro_entry.bind(entry))
+	target.name = "LaroFeatured"
+	target.set_meta("laro_key", entry.key)
+	target.accessibility_name = "%s. %s. %s." % [target.text, entry.title, entry.detail]
+
+
+func _laro_list(parent: Node) -> VBoxContainer:
+	var list := VBoxContainer.new()
+	list.add_theme_constant_override("separation", 0)
+	parent.add_child(list)
+	return list
+
+
+func _laro_row(list: VBoxContainer, entry: Dictionary, icon := "", marker: Texture2D = null) -> Button:
+	var style := {"divider": true}
+	var symbol := GameIcons.for_mode(entry.get("mode", ""))
+	if symbol or marker:
+		style.marker = symbol if symbol else marker
+		icon = ""
+	var target := row("", entry.title, entry.detail, _open_laro_entry.bind(entry), list, false, "", false, icon, style)
+	target.set_meta("laro_key", entry.key)
+	return target
+
+
+func _laro_group(title: String, key: String, entries: Array[Dictionary], marker: Texture2D, default_open := false) -> void:
+	var list := _laro_list(w.body)
+	var group := VBoxContainer.new()
+	group.name = key
+	group.add_theme_constant_override("separation", 0)
+	group.visible = laro_groups.get(key, default_open)
+	var toggle := row("", title, "", func(): group.visible = not group.visible, list, false, "", false, "", {"marker": marker, "trailing": UiIcon.DOWN})
+	toggle.name = key + "Toggle"
+	list.add_child(group)
+	var arrow := toggle.get_parent().find_child("RowArrow", true, false) as TextureRect
+	var update := func():
+		arrow.texture = UiIcon.UP if group.visible else UiIcon.DOWN
+		toggle.accessibility_name = title + (". Itago ang listahan." if group.visible else ". Ipakita ang listahan.")
+	toggle.pressed.connect(func():
+		laro_groups[key] = group.visible
+		update.call())
+	update.call()
+	for entry in entries:
+		_laro_row(group, entry, "", marker)
+
+
+func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionary, offline: bool) -> Dictionary:
 	var legacy := activity.is_empty()
-	var mode := str(activity.get("mode", ""))
-	var practice := Progression.practice_only(activity)
+	var mode := "multiple_choice" if legacy else str(activity.get("mode", ""))
+	var practice := mode in ["flashcard", "typing"]
 	var offline_timed := offline and mode == "time_attack"
 	var attempt: Dictionary = w.attempt_for(item.id) if legacy else w.activity_ui.attempt_for(item.id, activity.id)
-	if not practice and attempt.get("kind") == "practice":
-		attempt = {}
+	if not legacy and (offline_timed or attempt.is_empty() or attempt.get("complete", false)):
+		var active_practice: Dictionary = w.activity_ui.active_practice_for(item.id, activity.id)
+		if not active_practice.is_empty():
+			attempt = active_practice
 	var complete: bool = attempt.get("complete", false)
-	var locked := not prerequisite.is_empty()
-	var action: Callable
-	if locked or not read:
-		action = w.open_lesson.bind(item)
-	elif legacy:
-		action = w.start_game.bind(item)
-	else:
-		action = w.activity_ui.open.bind(item, activity)
-	var caption := "Buksan ang laro"
+	var resumable: bool = not attempt.is_empty() and not complete and (not offline_timed or attempt.get("kind") == "practice")
+	var format := "Pili-salita" if legacy else str(w.activity_ui.NAMES.get(mode, mode))
+	var publication := str(item.content.title)
+	var authored := str(activity.get("title", "")).strip_edges()
+	var title := publication if authored.is_empty() or authored == format else authored
+	var category := "Walang marka" if practice or (offline_timed and not complete) or attempt.get("kind") == "practice" else "Pagtataya"
+	var detail := "%s · %s" % [format, category]
+	if title != publication and item.content.get("kind", "lesson") != "game":
+		detail = publication + " · " + detail
+	var caption := "Ituloy ang laro" if resumable else ("Magsanay offline" if offline_timed else "Buksan ang laro")
+	var gallery_attempt := attempt if resumable or complete else {}
+	var action: Callable = w.start_game.bind(item) if legacy else w.activity_ui.open.bind(item, activity, false, gallery_attempt)
+	var opens_download := false
 	if complete:
-		caption = "Balikan ang laro" if practice else "Tingnan ang unang resulta"
-	elif offline_timed:
-		caption = "Kumonekta para sa unang pagtataya"
-	elif not attempt.is_empty():
-		caption = "Ituloy ang laro" if practice else "Ituloy ang pagtataya"
-	var status := caption
-	if locked:
-		status = Progression.lock_text(prerequisite)
-	elif not read:
-		status = "Basahin ang aralin"
-	elif attempt.get("pending_sync", false):
-		status += " · Naghihintay ng sync"
-	elif mode == "time_attack" and not offline_timed:
-		status += " · 20 segundo bawat tanong"
+		caption = "Tingnan ang resulta"
+		detail += " · " + caption
+	if not prerequisite.is_empty():
+		var reading := prerequisite
+		var earlier := Progression.locked_prerequisite(w.data, reading.id)
+		while not earlier.is_empty():
+			reading = earlier
+			earlier = Progression.locked_prerequisite(w.data, reading.id)
+		detail = Progression.lock_text(prerequisite)
+		if reading.id != prerequisite.id:
+			detail += " Magsimula sa “%s”." % reading.content.title
+		var resume: bool = w.reading_for(reading.id).has("lesson_id")
+		opens_download = reading.get("_unavailable", false)
+		caption = "Kumonekta para mag-download" if opens_download else "Basahin ang aralin"
+		action = w.open_lesson.bind(reading, resume)
 	return {
-		"title": "Pili-salita" if legacy else str(w.activity_ui.NAMES.get(mode, mode)),
-		"publication": str(item.content.title),
-		"practice": practice,
-		"offline_timed": offline_timed and not complete,
-		"playable": read and not locked,
-		"locked": locked,
-		"complete": complete,
-		"caption": caption,
-		"status": status,
-		"action": action,
+		"key": JSON.stringify([item.id, activity.get("id", "legacy-pili")]),
+		"mode": mode,
+		"title": title, "detail": detail, "caption": caption, "action": action,
+		"complete": complete, "resumable": resumable and prerequisite.is_empty(),
+		"priority": 0 if resumable else (2 if practice or offline_timed else 1),
+		"opens_download": opens_download,
 	}
+
+
+func reset_laro() -> void:
+	laro_class_id = ""
+	laro_groups.clear()
+	laro_return.clear()
+
+
+func _open_laro_entry(entry: Dictionary) -> void:
+	if entry.get("opens_download", false):
+		entry.action.call()
+		return
+	var target := _laro_button(entry.key)
+	laro_return = {"key": entry.key, "scroll": w.shell.scroll.scroll_vertical}
+	if target:
+		laro_return.row_y = _aralin_row_y(target)
+	entry.action.call()
+
+
+func restore_laro_position() -> void:
+	var position := laro_return.duplicate()
+	laro_return.clear()
+	if position.is_empty():
+		return
+	var body: VBoxContainer = w.body
+	var pane: ScrollContainer = w.shell.scroll
+	await w.get_tree().process_frame
+	await w.get_tree().process_frame
+	if not is_instance_valid(body) or body != w.body or w.route != "games":
+		return
+	var target := _laro_button(position.key)
+	var offset := int(position.scroll)
+	if target and target.is_visible_in_tree() and position.has("row_y"):
+		offset += roundi(_aralin_row_y(target) - float(position.row_y))
+	pane.scroll_vertical = offset
+
+
+func _laro_button(key: String) -> Button:
+	for button in w.body.find_children("*", "Button", true, false):
+		if button.get_meta("laro_key", "") == key:
+			return button
+	return null
 
 func activity_result(activity) -> void:
 	var record: Dictionary = activity.record
@@ -948,42 +1592,46 @@ func activity_result(activity) -> void:
 	if record.get("kind") == "assessment":
 		detail = assessment_result(record)
 	result_heading(detail)
-	var best := show_personal_best(record)
-	if best > 0 and best < 3 and Progression.stars_for(record) > 0:
-		var missed := first_missed(record)
-		if missed >= 0 and missed < activity.activity.items.size():
-			activity.feedback_index = missed
-			w.label(str(activity.activity.items[missed].prompt), 29)
-			activity.show_feedback(record.answers[missed], false)
-	w.button("Tingnan ang progreso",func(): w.navigate(3))
-	disclosure("Balikan ang sagot at paliwanag","ActivityReview_"+str(record.get("id","")),func():
+	show_personal_best(record)
+	var missed := first_missed(record)
+	if missed >= 0 and missed < activity.activity.items.size():
+		copy(w.body, "Balikan ang sagot", 22 if w.large_text else 20, HOME_INK)
+		copy(w.body, str(activity.activity.items[missed].prompt), 20 if w.large_text else 18, HOME_INK)
+		activity.feedback_index = missed
+		activity.show_feedback(record.answers[missed], false)
+	var actions: VBoxContainer = w.shell.build_student_game_footer()
+	disclosure("Balikan ang mga sagot","ActivityReview_"+str(record.get("id","")),func():
 		for i in range(record.get("answers",[]).size()):
 			activity.feedback_index = i
 			w.label(str(activity.activity.items[i].prompt),29)
 			var answer: Dictionary = record.answers[i]
-			if answer.get("response") != null and answer.get("input_method") != "voice":
+			var has_sort_review: bool = activity.activity.mode == "drag_match" and not answer.get("verdicts", []).is_empty() and not answer.get("pending_sync", false)
+			if answer.get("response") != null and answer.get("input_method") != "voice" and not has_sort_review:
 				w.label("Ipinasa mo: "+activity.readable_response(activity.activity.items[i],answer.response),24)
-			activity.show_feedback(answer,false))
+			activity.show_feedback(answer,false), w.body, actions)
 	if activity.activity.mode == "flashcard" and record.answers.any(func(answer): return answer.get("rating") == "review"):
 		w.button("Balikan ang mga kard",func():
 			w.route = "activity_cards"
 			w.render(),true)
 	w.button("Magsanay muli · walang bagong marka",func(): activity.start(true),true)
+	w.button("Tingnan ang progreso", func(): w.navigate(3), true)
+	game_result_back(actions)
 
 func first_missed(record: Dictionary) -> int:
 	return record.get("answers", []).find_custom(func(answer):
+		if answer.get("pending_sync", false):
+			return false
 		if answer.has("correct_count"):
 			return int(answer.correct_count) < int(answer.get("total", 1))
 		return answer.get("correct") == false)
 
-func show_personal_best(record: Dictionary) -> int:
+func show_personal_best(record: Dictionary) -> void:
 	var best := Progression.best_stars(record, confirmed_totals())
-	if best > 0 and record.get("kind") == "practice":
-		w.label("Unang pagtataya: %d sa 3 bituin" % best, 24)
-	return best
+	if best > Progression.stars_for(record):
+		copy(w.body, "Pinakamahusay: %d sa 3 bituin" % best, 17 if w.large_text else 15, HOME_MUTED)
 
 func assessment_result(record: Dictionary) -> String:
-	var detail := Presentation.score_text(int(record.get("score",0)),Progression.points_possible(record)) + " · unang pagtataya"
+	var detail := "%s sa %s · Pagtataya" % [int(record.get("score", 0)), Progression.points_possible(record)]
 	var stars := Progression.stars_for(record)
 	if stars > 0:
 		detail += "\n%s sa 3 bituin" % stars
@@ -991,17 +1639,30 @@ func assessment_result(record: Dictionary) -> String:
 
 func legacy_result() -> void:
 	result_heading(assessment_result(w.attempt))
-	var best := show_personal_best(w.attempt)
+	show_personal_best(w.attempt)
 	var missed := first_missed(w.attempt)
-	if best > 0 and best < 3 and missed >= 0 and missed < w.lesson.content.questions.size():
-		w.label(str(w.lesson.content.questions[missed].prompt), 29)
+	if missed >= 0 and missed < w.lesson.content.questions.size():
+		copy(w.body, "Balikan ang sagot", 22 if w.large_text else 20, HOME_INK)
+		copy(w.body, str(w.lesson.content.questions[missed].prompt), 20 if w.large_text else 18, HOME_INK)
 		w.feedback_card(w.attempt.answers[missed], str(w.attempt.answers[missed].get("explanation", "")))
-	w.button("Tingnan ang progreso",func(): w.navigate(3))
-	disclosure("Balikan ang sagot at paliwanag","LegacyReview_"+str(w.attempt.get("id","")),func():
+	var actions: VBoxContainer = w.shell.build_student_game_footer()
+	disclosure("Balikan ang mga sagot","LegacyReview_"+str(w.attempt.get("id","")),func():
 		for i in range(w.attempt.get("answers",[]).size()):
 			var answer: Dictionary = w.attempt.answers[i]
 			var question: Dictionary = w.lesson.content.questions[i]
 			w.label("%s · %s" % [i+1,question.prompt],29)
-			w.feedback_card(answer,"Sagot mo: "+str(question.choices[int(answer.choice)])+"\n"+str(answer.explanation)))
+			var chosen := int(answer.get("choice", -1))
+			var explanation := str(answer.get("explanation", ""))
+			if chosen >= 0 and chosen < question.choices.size():
+				explanation = "Sagot mo: " + str(question.choices[chosen]) + "\n" + explanation
+			w.feedback_card(answer, explanation), w.body, actions)
 	w.button("Magsanay muli · walang bagong marka",func(): w.activity_ui.legacy_practice(w.lesson),true)
+	w.button("Tingnan ang progreso", func(): w.navigate(3), true)
+	game_result_back(actions)
+
+
+func game_result_back(actions: VBoxContainer) -> void:
+	var destination: String = {"games": "Laro", "overview": "Aralin", "home": "Home", "progress": "Progreso"}.get(w._game_return, "")
+	game_text_action(actions, "Bumalik" if destination.is_empty() else "Bumalik sa " + destination,
+		func(): w.navigate(-1))
 

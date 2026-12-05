@@ -147,6 +147,69 @@ func run() -> void:
 	if not require(workspace.route == "reader" and int(reading.get("lesson_revision", 0)) == 1 and int(reading.page) == 0,
 		"Opening the first page records the revision before students advance."):
 		return
+
+	var queued_lesson_id: String = snapshot.lessons[1].id
+	store.offline = true
+	queued = store.queue_write({"action":"reading", "lesson_id":queued_lesson_id, "lesson_revision":1,
+		"operation_id":workspace._uuid(), "page":1, "complete":true})
+	if not require(queued.get("pending_sync", false) and store.valid_download(store.state.downloads.get(queued_lesson_id, {})), "Queue work on the downloaded lesson."):
+		return
+	result = await backend.login_teacher("teacher@example.test", "FictionalTeacher!2026")
+	if not require(not result.has("error"), "Reconnect the teacher to archive a lesson."):
+		return
+	await workspace.open(true)
+	for item in workspace.data.drafts:
+		if item.id == queued_lesson_id:
+			workspace.editor = item.duplicate(true)
+	workspace.teacher_ui.open_route("teacher_lesson")
+	if not await click("I-archive ang aralin"):
+		return
+	if not require(notices.active.get("kind") == "confirmation", "Archiving asks for confirmation."):
+		return
+	notices._close(true)
+	while workspace.busy:
+		await process_frame
+	if not require(workspace.editor.get("archived_at") != null, "The teacher sees the archived lesson state."):
+		return
+	await workspace.navigate(-1)
+	var archived_section := workspace.find_child("TeacherLessonArchived", true, false) as Control
+	if not require(is_instance_valid(archived_section) and archived_section.is_visible_in_tree(), "Find the archived lesson under Aralin."):
+		return
+
+	result = await backend.login_student("sample.learner", "RevisedOffline!2026")
+	if not require(not result.has("error"), "Reconnect the student after archiving."):
+		return
+	snapshot = await store.refresh(backend.learning)
+	if not require(not snapshot.lessons.any(func(item): return item.id == queued_lesson_id) and not store.state.downloads.has(queued_lesson_id),
+		"Archived content disappears and is removed from downloads."):
+		return
+	if not require(store.pending_count() == 1 and store.waiting_count() == 0 and store.LESSON_ARCHIVED in store.state.conflicts,
+		"The archived lesson's offline work is retained with a specific sync message."):
+		return
+	result = await backend.login_teacher("teacher@example.test", "FictionalTeacher!2026")
+	if not require(not result.has("error"), "Reconnect the teacher to restore the lesson."):
+		return
+	await workspace.open(true)
+	for item in workspace.data.drafts:
+		if item.id == queued_lesson_id:
+			workspace.editor = item.duplicate(true)
+	workspace.teacher_ui.open_route("teacher_lesson")
+	if not await click("Ibalik ang aralin"):
+		return
+	notices._close(true)
+	while workspace.busy:
+		await process_frame
+	if not require(workspace.editor.id == queued_lesson_id and workspace.editor.get("archived_at") == null, "Restoring uses the original lesson ID."):
+		return
+	result = await backend.login_student("sample.learner", "RevisedOffline!2026")
+	if not require(not result.has("error"), "Reconnect the student after restoration."):
+		return
+	snapshot = await store.refresh(backend.learning)
+	if not require(store.pending_count() == 0 and store.valid_download(store.state.downloads.get(queued_lesson_id, {})) and store.LESSON_ARCHIVED not in store.state.conflicts,
+		"Restoration redownloads the lesson and syncs the parked work on the next refresh."):
+		return
+	if not require(snapshot.reading.any(func(item): return item.lesson_id == queued_lesson_id and item.complete), "Restored work is confirmed by the server."):
+		return
 	print(JSON.stringify({"checks":checks, "failures":[]}))
 	workspace.queue_free()
 	await process_frame

@@ -18,6 +18,7 @@ func _initialize() -> void:
 	for id in ["a", "b", "c", "d"]:
 		data.lessons.append({"id":id,"content":{}})
 		data.reading.append({"lesson_id":id,"complete":true,"pending_sync":id == "d"})
+	data.activity_attempts.append({"id":"unbound", "complete":false})
 	var before := Progression.totals(data)
 	check(before.stars == 2 and before.xp == 40 and before.level == 1 and before.xp_remaining == 10, "Pending work and mirrored assessment")
 	replay.pending_sync = false
@@ -31,8 +32,8 @@ func _initialize() -> void:
 	data.activity_attempts.append(practice_only)
 	var restored: Dictionary = JSON.parse_string(JSON.stringify(data))
 	var after := Progression.totals(restored)
-	check(after.stars == 2 and after.xp == 50 and after.level == 2 and after.xp_remaining == 50, "First result stars and level boundary")
-	check(Progression.best_stars(restored.attempts[0], after) == 2 and restored.activity_attempts[0].score == 7, "Legacy display and original grade")
+	check(after.stars == 3 and after.xp == 50 and after.level == 2 and after.xp_remaining == 50, "Restored best and level boundary")
+	check(Progression.best_stars(restored.attempts[0], after) == 3 and restored.activity_attempts[0].score == 7, "Legacy display and original grade")
 	check(Progression.best_stars(practice_only, after) == 0, "Practice without assessment")
 	check(Progression.stars_for({"complete":true,"kind":"practice","activity_id":"cards","answers":[{"rating":"review"}]}) == 0, "Unscored feedback")
 	if failures == 0:

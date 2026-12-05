@@ -84,7 +84,19 @@ func patch(result: Dictionary, class_id: String) -> void:
 	if result.has("draft"):
 		for item in entries.values():
 			if item.payload.action == "workspace" and item.payload.class_id == class_id:
-				update_draft(item.value, result.draft)
+				if result.has("publication"):
+					apply_lesson_archive(item.value, result)
+				else:
+					update_draft(item.value, result.draft)
+
+func apply_lesson_archive(workspace: Dictionary, result: Dictionary) -> void:
+	update_draft(workspace, result.draft)
+	var publication: Dictionary = result.publication
+	var active: Array = workspace.get("lessons", []).filter(func(item): return item.id != publication.id)
+	if publication.get("archived_at") == null:
+		active.append(publication.duplicate(true))
+		active.sort_custom(func(a, b): return a.id < b.id if a.published_at == b.published_at else a.published_at < b.published_at)
+	workspace.lessons = active
 
 func update_draft(workspace: Dictionary, draft: Dictionary) -> void:
 	var drafts: Array = workspace.get_or_add("drafts", [])

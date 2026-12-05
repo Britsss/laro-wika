@@ -1,5 +1,6 @@
 extends RefCounted
 ## Native account screens reuse the same provisioning and one-time handoff as the portal.
+const UiIcon := preload("res://scripts/UiIcon.gd")
 var w
 var row: Dictionary = {}
 var issues: Dictionary = {}
@@ -44,12 +45,10 @@ func render() -> void:
 			w.teacher_ui.detail_action("Suriin ang account", review)
 		"account_review":
 			w.teacher_ui.account_steps(1)
-			w.teacher_ui.detail_card(row.first_name + " " + row.last_name, "Username: " + row.username)
+			w.body.add_child(w.shell.home_text(row.first_name + " " + row.last_name, 20, Color("443354"), 600))
+			w.teacher_ui.detail_note("Username: " + row.username)
 			w.teacher_ui.detail_note("Isang beses lamang ipapakita ang temporary password. Ibigay ito nang pribado sa mag-aaral.")
 			w.teacher_ui.detail_action("Gumawa ng student account", create)
-			w.teacher_ui.detail_action("Baguhin ang detalye", func():
-				w.route = "account_create"
-				w.render(), true)
 		"account_pending":
 			w.teacher_ui.detail_card("Hindi pa kumpirmado ang kahilingan", "Suriin ang katayuan para maipagpatuloy ang parehong kahilingan.")
 			w.teacher_ui.detail_action("Suriin at ipagpatuloy", resume)
@@ -65,17 +64,20 @@ func render() -> void:
 				w.route = "roster"
 				w.refresh())
 		"account_history":
-			w.teacher_ui.detail_note("Ipagpatuloy ang naputol na paggawa. Kung nakuha na ang password, gamitin ang reset sa roster.")
 			var list: VBoxContainer = w.teacher_ui.detail_list()
 			w.body.add_child(list)
 			if batches.is_empty():
 				w.teacher_ui.detail_card("Wala pang account request", "")
 			for batch in batches:
-				var date := str(batch.created_at).substr(0, 16).replace("T", " ")
+				var date := str(batch.created_at).substr(0, 16).replace("T", " · ")
 				var status: String = {"complete":"Kumpleto", "processing":"Pinoproseso", "pending":"Hinihintay"}.get(batch.state, str(batch.state))
-				w.teacher_ui.detail_row(list, date, status, "reports", func():
+				var ongoing: bool = batch.state in ["pending", "processing"]
+				var color := Color("916017") if ongoing else Color("366745") if batch.state == "complete" else Color("756e60")
+				w.teacher_ui.detail_row(list, date, "Ipagpatuloy ang kahilingan" if ongoing else "", UiIcon.REQUEST, func():
 					operation = {"action":"process_roster", "operation_id":batch.id}
-					resume())
+					resume(), false, status, color)
+			if not batches.is_empty():
+				w.teacher_ui.detail_note("Kung nakuha na ang password, gamitin ang reset sa roster.")
 		"account_password":
 			input("current_password", "Kasalukuyang password", "", true)
 			input("new_password", "Bagong password", "", true)
@@ -204,6 +206,7 @@ func save_profile() -> void:
 	Backend.profile.display_name = result.display_name
 	w.dirty = false
 	w.render()
+	w._reveal_student_row("profile", "AkoEditName")
 	message("Naka-save na ang iyong pangalan.", "success")
 
 func save_avatar(avatar: String) -> void:
@@ -230,9 +233,7 @@ func save_avatar(avatar: String) -> void:
 		return
 	Backend.confirm_student_avatar(str(result.avatar_id))
 	w.render()
-	var change: Button = w.body.find_child("AkoChangeAvatar", true, false)
-	if is_instance_valid(change):
-		Motion.transfer_focus.call_deferred(change)
+	w._reveal_student_row("profile", "AkoChangeAvatar")
 	message("Naka-save na ang iyong avatar.", "success")
 
 func change_password() -> void:
@@ -259,9 +260,9 @@ func change_password() -> void:
 	w.end_request()
 	# Always clear password controls, including after an uncertain Auth response.
 	w.dirty = false
-	w.route = "account_password" if result.get("error", {}).get("code", "") == "current_password" else "workspace_settings"
-	w.render()
-	if w.route == "account_password":
+	if result.get("error", {}).get("code", "") == "current_password":
+		w.render()
 		w.validation({"current_password":"Hindi tama ang kasalukuyang password."})
 		return
+	w.return_from_student_password()
 	message(str(result.error.message) + " Pumasok muli kung napalitan na ang password." if result.has("error") else "Napalitan na ang password.", "error" if result.has("error") else "success")

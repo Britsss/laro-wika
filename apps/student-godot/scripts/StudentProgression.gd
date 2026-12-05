@@ -38,15 +38,20 @@ static func points_possible(record: Dictionary) -> int:
 	return total
 
 
-static func practice_only(activity: Dictionary) -> bool:
-	return activity.get("legacy", false) or (activity.get("mode") in ["flashcard", "typing"] and not activity.get("scored", false))
-
-
 static func stars_for(record: Dictionary) -> int:
-	if not record.get("complete", false) or record.get("pending_sync", false) or record.get("kind") == "practice":
+	if not record.get("complete", false) or record.get("pending_sync", false) or record.get("mode") in ["typing", "flashcard"]:
 		return 0
 	var total := points_possible(record)
 	var score: Variant = record.get("score")
+	if record.get("kind") == "practice":
+		score = 0
+		for answer in record.get("answers", []):
+			if answer.has("correct_count"):
+				score += int(answer.correct_count)
+			elif answer.has("correct"):
+				score += int(answer.correct)
+			else:
+				return 0
 	if total <= 0 or score == null:
 		return 0
 	var scaled := int(score) * 100
@@ -59,23 +64,36 @@ static func totals(data: Dictionary) -> Dictionary:
 	var publications := {}
 	for item in data.get("lessons", []):
 		publications[item.id] = item.content.get("kind", "lesson")
+	for id in data.get("archived_lesson_ids", []):
+		publications[id] = "lesson"
 	var read := {}
 	for record in data.get("reading", []):
-		if publications.get(record.lesson_id) == "lesson" and record.get("complete", false) and not record.get("pending_sync", false):
+		if publications.get(record.get("lesson_id", "")) == "lesson" and record.get("complete", false) and not record.get("pending_sync", false):
 			read[record.lesson_id] = true
 	var best := {}
 	var keys := {}
 	var aliases := {}
+	var practices: Array = []
 	for records in [data.get("activity_attempts", []), data.get("attempts", [])]:
 		for record in records:
-			if not publications.has(record.lesson_id):
+			if not publications.has(record.get("lesson_id", "")):
+				continue
+			if record.get("kind") == "practice":
+				practices.append(record)
 				continue
 			var stars := stars_for(record)
 			if stars > 0:
-				var key: String = keys.get(record.id, activity_key(record))
-				aliases[activity_key(record)] = key
-				keys[record.id] = key
+				var identity := activity_key(record)
+				var attempt_id := str(record.id) if record.get("id") else ""
+				var key: String = keys.get(attempt_id, identity)
+				aliases[identity] = key
+				if not attempt_id.is_empty():
+					keys[attempt_id] = key
 				best[key] = maxi(best.get(key, 0), stars)
+	for practice in practices:
+		var key: String = aliases.get(activity_key(practice), activity_key(practice))
+		if best.has(key):
+			best[key] = maxi(best[key], stars_for(practice))
 	var total_stars := 0
 	for stars in best.values():
 		total_stars += int(stars)

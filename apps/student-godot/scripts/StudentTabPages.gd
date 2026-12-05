@@ -11,84 +11,163 @@ const AVATARS := {
 	"addie": ["Addie", "workspace/addie.png"],
 }
 
+const Medal := preload("res://scripts/AchievementMedal.gd")
+
 func account_heading() -> void:
-	_compact_title(w.body, "Ang aking account").add_theme_font_size_override("font_size", 29)
+	_compact_title(w.body, "Ako").add_theme_font_size_override("font_size", 29)
 
 func profile() -> void:
+	w.body.add_theme_constant_override("separation", 9)
 	var person: Dictionary = Backend.profile
 	var name_value := str(person.get("display_name", "")).strip_edges()
 	if name_value.is_empty():
 		name_value = ("%s %s" % [person.get("first_name", ""), person.get("last_name", "")]).strip_edges()
-	var username := str(person.get("username", ""))
-	var identity := section("")
-	var line := HBoxContainer.new()
-	line.add_theme_constant_override("separation", 10)
-	identity.add_child(line)
-	var details := VBoxContainer.new()
-	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	details.alignment = BoxContainer.ALIGNMENT_CENTER
-	line.add_child(details)
-	var display_name := copy(details, name_value if not name_value.is_empty() else "Mag-aaral", 22, Color("3e304c"))
-	display_name.add_theme_font_override("font", preload("res://scripts/Typography.gd").font("heading", 2.0))
-	if not username.is_empty():
-		copy(details, "Username: " + username)
-	var classroom: Dictionary = Backend.classroom
-	var classroom_name := str(classroom.get("name", "")).strip_edges()
-	copy(details, classroom_name if not classroom_name.is_empty() else "Wala pang klase")
-	var code := str(classroom.get("code", ""))
-	if not code.is_empty():
-		copy(details, "Code ng klase: " + code, 15)
 	var avatar := str(person.get("avatar_id", DEFAULT_AVATAR))
 	if not AVATARS.has(avatar):
 		avatar = DEFAULT_AVATAR
-	var portrait := _avatar_art(avatar, Vector2(58, 64))
+	var classroom: Dictionary = Backend.classroom
+	var line := HBoxContainer.new()
+	line.add_theme_constant_override("separation", 14)
+	w.body.add_child(line)
+	var circle := PanelContainer.new()
+	circle.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	circle.add_theme_stylebox_override("panel", w.shell.home_box(Color("e8daf7"), Color.TRANSPARENT, 50, 0, 8))
+	line.add_child(circle)
+	var portrait := _avatar_art(avatar, Vector2(76, 76))
 	portrait.name = "AkoAvatarPortrait"
 	portrait.accessibility_name = "Avatar: " + AVATARS[avatar][0]
-	line.add_child(portrait)
+	circle.add_child(portrait)
+	var details := VBoxContainer.new()
+	details.add_theme_constant_override("separation", 2)
+	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	details.alignment = BoxContainer.ALIGNMENT_CENTER
+	line.add_child(details)
+	var display_name := copy(details, name_value if not name_value.is_empty() else "Mag-aaral", 24, HOME_INK)
+	display_name.name = "AkoDisplayName"
+	display_name.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	var classroom_name := str(classroom.get("name", "")).strip_edges()
+	copy(details, "Klase: " + classroom_name if not classroom_name.is_empty() else "Wala pang klase", 16, HOME_MUTED)
+	var edit := _entry_action(details, "I-edit ang profile", func(): pass)
+	edit.name = "AkoEditProfile"
+	edit.icon = null
+	edit.custom_minimum_size = Vector2(0, 48)
+	edit.add_theme_font_size_override("font_size", 16)
+
+	var editor := VBoxContainer.new()
+	editor.name = "AkoProfileEditor"
+	editor.add_theme_constant_override("separation", 8)
+	w.body.add_child(editor)
+	var recovering: bool = not w.native_accounts.operation.is_empty()
+	editor.visible = recovering or expanded.get("AkoProfileEditor", false)
+	edit.visible = not editor.visible
+	edit.pressed.connect(func(): _set_profile_editor(true))
 	var name_tools := VBoxContainer.new()
 	name_tools.add_theme_constant_override("separation", 8)
-	identity.add_child(name_tools)
+	editor.add_child(name_tools)
 	_name_editor(name_tools, name_value)
-	_avatar_picker(identity, avatar, name_tools)
-	_show_profile_badges()
+	_avatar_picker(editor, avatar, name_tools)
+	_account_row(editor, "Isara ang pag-edit", func(): _set_profile_editor(false), null).name = "AkoCloseProfileEditor"
+
+	var detail_group := VBoxContainer.new()
+	w.body.add_child(detail_group)
+	var account_details := _account_disclosure(detail_group, "Detalye ng account", "AkoAccountDetails")
+	var username := str(person.get("username", "")).strip_edges()
+	var code := str(classroom.get("code", "")).strip_edges()
+	copy(account_details, "Username: " + username if not username.is_empty() else "Walang nakatalang username.")
+	if not code.is_empty():
+		copy(account_details, "Code ng klase: " + code)
+	var settings := VBoxContainer.new()
+	settings.add_theme_constant_override("separation", 5)
+	w.body.add_child(settings)
+	_learning_settings(settings)
+	var fit := func():
+		var account: VBoxContainer = detail_group.get_parent()
+		if not is_instance_valid(account):
+			return
+		var compact := KeyboardLayout.area_pixels(false).size.y <= 600
+		if compact != (detail_group.get_index() > settings.get_index()):
+			account.move_child(detail_group, settings.get_index())
+	KeyboardLayout.changed.connect(fit, CONNECT_DEFERRED)
+	detail_group.tree_exiting.connect(func(): KeyboardLayout.changed.disconnect(fit), CONNECT_ONE_SHOT)
+	fit.call()
+	_show_latest_badge()
+	_account_heading("Account at tulong")
+	_account_row(w.body, "Palitan ang password", w.open_account_tab.bind("account_password")).name = "AccountPassword"
+	var help := _account_disclosure(w.body, "Kailangan ko ng tulong", "StudentHelp")
+	copy(help, "Lumapit sa guro kung kailangan mo ng tulong sa account o aralin.")
 	_connection_status()
-	var help := section("")
-	disclosure("Kailangan ko ng tulong", "StudentHelp", func():
-		copy(w.body, "Lumapit sa guro kung kailangan mo ng tulong sa account o aralin."), help)
+	var signout := _account_row(w.body, "Mag-sign out", w.sign_out, null)
+	signout.name = "AkoSignOut"
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
+		signout.add_theme_color_override(state, Color("93443d"))
 	_size_account_controls()
 
-func _show_profile_badges() -> void:
-	var awards: Array = w.data.get("achievements", []).duplicate()
-	if awards.is_empty():
+func _set_profile_editor(value: bool) -> void:
+	var editor := w.body.get_node_or_null("AkoProfileEditor") as VBoxContainer
+	var edit := w.body.find_child("AkoEditProfile", true, false) as Button
+	if not is_instance_valid(editor) or not is_instance_valid(edit):
 		return
-	awards.sort_custom(func(first, second):
-		if first.awarded_at == second.awarded_at:
-			return first.achievement_id < second.achievement_id
-		return first.awarded_at > second.awarded_at)
+	if not value and (editing_name() or editing_avatar()):
+		if not w.native_accounts.operation.is_empty() or w.dirty:
+			w.guard(func(): _set_profile_editor(false))
+			return
+		if editing_name():
+			cancel_name_edit()
+		else:
+			cancel_avatar_edit()
+	expanded["AkoProfileEditor"] = value
+	editor.visible = value
+	edit.visible = not value
+	if value:
+		w.shell.scroll.ensure_control_visible.call_deferred(editor.get_child(0))
+		Motion.transfer_focus(editor.find_child("AkoEditName", true, false))
+	else:
+		Motion.transfer_focus(edit)
+
+func profile_editor_open() -> bool:
+	var editor: Control = w.body.get_node_or_null("AkoProfileEditor") if is_instance_valid(w.body) else null
+	return is_instance_valid(editor) and editor.visible
+
+func close_profile_editor() -> void:
+	_set_profile_editor(false)
+
+func reset_account_view() -> void:
+	for key in ["AkoProfileEditor", "AkoAccountDetails", "AkoAudio", "StudentHelp"]:
+		expanded.erase(key)
+
+func _show_latest_badge() -> void:
 	var definitions := {}
 	for definition in w.data.get("achievement_catalog", []):
 		definitions[definition.id] = definition
-	var badges := HFlowContainer.new()
-	badges.name = "ProfileBadges"
-	badges.accessibility_name = "Mga nakamit"
-	badges.alignment = FlowContainer.ALIGNMENT_CENTER
-	badges.add_theme_constant_override("h_separation", 8)
-	badges.add_theme_constant_override("v_separation", 6)
-	for award in awards:
-		var definition: Dictionary = definitions.get(award.achievement_id, {})
-		if definition.is_empty():
+	var newest: Dictionary = {}
+	for award in w.data.get("achievements", []):
+		var id := str(award.get("achievement_id", ""))
+		if not definitions.has(id):
 			continue
-		var medal := preload("res://scripts/AchievementMedal.gd").new()
-		medal.name = "Badge_" + str(definition.id)
-		medal.achievement_id = str(definition.id)
-		medal.earned = true
-		medal.icon_size = 58
-		medal.accessibility_name = str(definition.name)
-		badges.add_child(medal)
-	if badges.get_child_count() > 0:
-		section("").add_child(badges)
-	else:
-		badges.free()
+		var date := str(award.get("awarded_at", ""))
+		var previous_date := str(newest.get("awarded_at", ""))
+		if newest.is_empty() or date > previous_date or (date == previous_date and id < str(newest.achievement_id)):
+			newest = award
+	if newest.is_empty():
+		return
+	_account_heading("Mga nakamit")
+	var id := str(newest.achievement_id)
+	var title := str(definitions[id].get("name", "Mga nakamit"))
+	var badge := _account_row(w.body, title + "\nTingnan ang mga nakamit", w.open_progress_achievements, null, Color("eee4f8"))
+	badge.name = "AkoLatestBadge"
+	badge.accessibility_name = title + ". Tingnan ang mga nakamit."
+	badge.custom_minimum_size.y = 60
+	var artwork := Medal.badge_texture(id)
+	UiIcon.button(badge, artwork if artwork else preload("res://assets/workspace/notification-icons/achievement.png"), 42)
+	for state in ["normal", "pressed"]:
+		badge.get_theme_stylebox(state).content_margin_right = 36
+	var arrow := UiIcon.art(UiIcon.COLLAPSED, 18)
+	badge.add_child(arrow)
+	arrow.set_anchors_and_offsets_preset(Control.PRESET_CENTER_RIGHT)
+	arrow.offset_left = -29
+	arrow.offset_right = -11
+	arrow.offset_top = -9
+	arrow.offset_bottom = 9
 
 func _avatar_art(id: String, dimensions: Vector2) -> TextureRect:
 	var art: TextureRect = w.shell.home_art(AVATARS[id][1], dimensions)
@@ -120,7 +199,7 @@ func _avatar_picker(parent: VBoxContainer, saved: String, name_tools: Control) -
 	copy(picker, "Pumili ng avatar", 19, Color("3e304c"))
 	var preview := copy(picker, "Kasalukuyang avatar: " + saved_name)
 	var choices := GridContainer.new()
-	choices.columns = 2 if w.large_text else 3
+	choices.name = "AkoAvatarChoices"
 	choices.add_theme_constant_override("h_separation", 6)
 	choices.add_theme_constant_override("v_separation", 6)
 	picker.add_child(choices)
@@ -197,8 +276,53 @@ func cancel_avatar_edit() -> void:
 	if is_instance_valid(cancel) and not cancel.disabled:
 		cancel.pressed.emit()
 
-func workspace_settings() -> void:
-	var accessibility := section("Accessibility")
+func _account_heading(title: String, parent: Node = null) -> void:
+	var heading := copy(parent if parent else w.body, title, 20, HOME_INK)
+	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
+
+func _account_row(parent: VBoxContainer, title: String, action: Callable, icon: Texture2D = UiIcon.COLLAPSED, fill := Color.TRANSPARENT) -> Button:
+	var target: Button = w.button(title, action, true, parent)
+	target.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	target.add_theme_font_size_override("font_size", 16)
+	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+		target.add_theme_color_override(state, HOME_INK)
+	var face: StyleBoxFlat = w.shell.home_box(fill, Color("e5dac6"), 12 if fill.a > 0 else 0, 0, 8)
+	if fill.a == 0:
+		face.set_border_width_all(0)
+		face.border_width_bottom = 1
+	var held := face.duplicate() as StyleBoxFlat
+	held.bg_color = Color("e8daf7")
+	for state in ["normal", "hover", "disabled"]:
+		target.add_theme_stylebox_override(state, face)
+	for state in ["pressed", "hover_pressed"]:
+		target.add_theme_stylebox_override(state, held)
+	if icon:
+		UiIcon.button(target, icon, 18, true)
+	return target
+
+func _account_disclosure(parent: VBoxContainer, title: String, key: String) -> VBoxContainer:
+	var toggle := _account_row(parent, title, func(): pass)
+	toggle.name = key + "Toggle"
+	toggle.toggle_mode = true
+	var contents := VBoxContainer.new()
+	contents.name = key
+	parent.add_child(contents)
+	var update := func(value: bool):
+		contents.visible = value
+		toggle.icon = UiIcon.EXPANDED if value else UiIcon.COLLAPSED
+	var opened: bool = expanded.get(key, false)
+	toggle.set_pressed_no_signal(opened)
+	update.call(opened)
+	toggle.toggled.connect(func(value: bool):
+		expanded[key] = value
+		update.call(value))
+	return contents
+
+func _learning_settings(parent: VBoxContainer) -> void:
+	_account_heading("Mga setting sa pag-aaral", parent)
+	var accessibility := VBoxContainer.new()
+	accessibility.add_theme_constant_override("separation", 0)
+	parent.add_child(accessibility)
 	var large := CheckButton.new()
 	large.name = "LargerLearningText"
 	large.text = "Mas malaking teksto"
@@ -207,32 +331,33 @@ func workspace_settings() -> void:
 	Presentation.style_setting_switch(large, false)
 	large.add_theme_font_size_override("font_size", 16)
 	accessibility.add_child(large)
+	accessibility.add_child(_reading_divider())
 	Motion.toggle(accessibility, true).add_theme_font_size_override("font_size", 16)
-
-	var audio := section("Tunog at musika")
+	accessibility.add_child(_reading_divider())
+	var audio := _account_disclosure(accessibility, "Tunog at musika", "AkoAudio")
+	var audio_toggle := accessibility.get_node("AkoAudioToggle") as Button
+	var sync_audio := func():
+		var status := "Naka-mute" if GameAudio.muted else ("Naka-on" if GameAudio.effects_enabled or GameAudio.music_enabled else "Naka-off")
+		audio_toggle.text = "Tunog at musika  ·  " + status
+		audio_toggle.accessibility_name = "Tunog at musika. " + status
+	GameAudio.preferences_changed.connect(sync_audio)
+	audio_toggle.tree_exiting.connect(func(): GameAudio.preferences_changed.disconnect(sync_audio), CONNECT_ONE_SHOT)
+	sync_audio.call()
 	GameAudio.controls(w, audio)
-
-	var account := section("Account")
-	w.button("Palitan ang password", w.open_account_tab.bind("account_password"), true, account).name = "AccountPassword"
-	var divider := HSeparator.new()
-	account.add_child(divider)
-	var signout: Button = w.button("Mag-sign out", w.sign_out, true, account)
-	signout.name = "AkoSignOut"
-	for state in ["font_color", "font_hover_color", "font_pressed_color", "font_focus_color"]:
-		signout.add_theme_color_override(state, Color("93443d"))
-
 	large.toggled.connect(func(value: bool):
-		w.large_text = value
+		w.set_student_text_size(value)
 		_size_account_controls())
-	_size_account_controls()
 
 func _size_account_controls() -> void:
+	var choices := w.body.find_child("AkoAvatarChoices", true, false) as GridContainer
+	if choices:
+		choices.columns = 2 if w.large_text else 3
 	for node in w.body.find_children("*", "Control", true, false):
 		if node is BaseButton or node is LineEdit or node is HSlider:
 			node.custom_minimum_size.y = maxf(node.custom_minimum_size.y, 48)
 		if node is Button:
 			node.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		if node is Label or node is Button or node is LineEdit:
+		if node is Label or node is Button or node is CheckButton or node is LineEdit:
 			if not node.has_meta("ako_font_size"):
 				node.set_meta("ako_font_size", node.get_theme_font_size("font_size"))
 			node.add_theme_font_size_override("font_size", int(node.get_meta("ako_font_size")) + (4 if w.large_text else 0))
@@ -309,4 +434,5 @@ func _connection_status() -> void:
 		copy(status, str(conflict))
 	if not error.is_empty():
 		copy(status, error)
-	w.button("Suriin ang download / Mag-sync muli", func(): w.guard(w.retry_sync), true, status)
+	w.button("Suriin ang download / Mag-sync muli", func(): w.guard(w.retry_sync), true, status).name = "AkoSync"
+

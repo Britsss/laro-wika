@@ -89,6 +89,10 @@ func check_spoken_round() -> void:
 	session._on_state(id, "listening")
 	ws.render()
 	check(session.state == "listening" and session.request_id == id, "Rebuilding the same round preserves microphone capture")
+	var footer := ws.find_child("StudentGameFooter", true, false) as Control
+	var finish := footer.find_children("*", "Button", true, false).filter(func(button):
+		return button.text == "Tapusin ang pagsasalita" and button.is_visible_in_tree())
+	check(finish.size() == 1, "The listening state offers a fixed action to finish speaking")
 	session._on_error(id, "silence")
 	ws.render()
 	check(has_text(ws, "Hindi malinaw ang narinig"), "A failed recording keeps its explanation after a rebuild")

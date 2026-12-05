@@ -22,20 +22,27 @@ func enable_v2() -> void:
 		content.questions = []
 	content.schema_version = 2
 
-func overview() -> void:
+func overview(parent: VBoxContainer = null) -> void:
 	var standalone: bool = w.editor.content.get("kind", "lesson") == "game"
-	w.aralin_section("Hiwalay na laro" if standalone else "Mga laro · opsyonal")
+	var section: VBoxContainer = parent if parent else w.body
+	if standalone:
+		w.aralin_section("Gawain sa laro")
 	for a in w.editor.content.get("activities", []):
-		var card: VBoxContainer = w.teacher_ui.detail_card(str(a.title), str(NAMES[a.mode]) + " · %s gawain" % a.items.size())
-		w.button("I-edit ang laro", func():
-			w.collect_editor()
-			activity = a.duplicate(true)
-			item_index = 0
-			w.route = "activity_editor"
-			w.render(), true, card)
+		if standalone:
+			var summary := HBoxContainer.new()
+			summary.add_theme_constant_override("separation", 8)
+			section.add_child(summary)
+			summary.add_child(w.shell.home_art("workspace/nav-games-v1.webp", Vector2(28, 28)))
+			var count: Label = w.shell.home_text("%s · %s gawain" % [NAMES[a.mode], a.items.size()], 17, Color("443354"), 550)
+			count.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			summary.add_child(count)
+			w.button("I-edit ang laro", edit_activity.bind(a), true, section)
+			continue
+		var card: VBoxContainer = w.teacher_ui.detail_card(str(a.title), str(NAMES[a.mode]) + " · %s gawain" % a.items.size(), section)
+		w.button("I-edit ang laro", edit_activity.bind(a), true, card)
 		w.button("Silipin ang " + str(NAMES[a.mode]), func():
 			w.collect_editor()
-			w.activity_ui.open({"id":w.editor.id,"content":w.editor.content}, a, true), true)
+			w.activity_ui.open({"id":w.editor.id,"content":w.editor.content}, a, true), true, card)
 	if standalone and not w.editor.content.get("activities", []).is_empty():
 		return
 	var choices: HFlowContainer
@@ -51,7 +58,7 @@ func overview() -> void:
 				choices = HFlowContainer.new()
 				choices.add_theme_constant_override("h_separation", 8)
 				choices.add_theme_constant_override("v_separation", 8)
-				w.body.add_child(choices)
+				section.add_child(choices)
 			var choice: Button = w.button(str(NAMES[mode]), func():
 				w.collect_editor()
 				enable_v2()
@@ -62,6 +69,13 @@ func overview() -> void:
 			UiIcon.button(choice, UiIcon.ADD)
 			choice.custom_minimum_size = Vector2(136, 48)
 			choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+func edit_activity(value: Dictionary) -> void:
+	w.collect_editor()
+	activity = value.duplicate(true)
+	item_index = 0
+	w.route = "activity_editor"
+	w.render()
 
 func new_item(mode: String) -> Dictionary:
 	var i: Dictionary = {"id":"item-"+str(w._uuid()).substr(0,8),"prompt":"","explanation":""}
@@ -78,19 +92,18 @@ func new_item(mode: String) -> Dictionary:
 			i.right = [{"id":"right-1","text":""},{"id":"right-2","text":""}]
 			i.solution = {"left-1":"right-1","left-2":"right-2"}
 		"flashcard":
-			i.choices = ["", "", ""]
-			i.solution = -1
+			i.meaning = ""
 			i.example = ""
 		"typing":
 			i.tokens = [{"id":"token-1","text":""},{"id":"token-2","text":""}]
-			i.solution = [["token-1","token-2"]]
+			i.solution = ["token-1","token-2"]
 			i.example = ""
 		"typed_answer", "spoken_answer":
 			i.accepted = [""]
 			i.hint = ""
 	return i
 
-func options(id: String, title: String, labels: Array, selected: int) -> void:
+func options(id: String, title: String, labels: Array, selected: int) -> OptionButton:
 	w.body.add_child(w.shell.home_text(title, 16, Color("443354")))
 	var option := OptionButton.new()
 	option.accessibility_name = title
@@ -105,17 +118,22 @@ func options(id: String, title: String, labels: Array, selected: int) -> void:
 	option.item_selected.connect(func(_i): w.dirty = true)
 	w.body.add_child(option)
 	w.edit_fields[id] = option
+	return option
 
 func show_choices(item: Dictionary) -> void:
 	var labels: Array = []
+	var fields: Array[LineEdit] = []
 	for index in range(item.choices.size()):
 		var label := "Pagpipilian %s" % (index + 1)
-		labels.append(label)
+		labels.append(choice_caption(item.choices[index], index))
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		w.body.add_child(row)
 		var input: LineEdit = w.field("activity_choice_" + str(index), label, item.choices[index], false, row)
 		input.get_parent().size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		input.placeholder_text = label
+		input.get_meta("keyboard_label").hide()
+		fields.append(input)
 		if item.choices.size() > MIN_CHOICES:
 			var remove: Button = w.button("", remove_choice.bind(index), true, row)
 			remove.name = "RemoveActivityChoice" + str(index)
@@ -129,7 +147,16 @@ func show_choices(item: Dictionary) -> void:
 		var add: Button = w.button("Magdagdag ng pagpipilian", add_choice, true)
 		add.name = "AddActivityChoice"
 		UiIcon.button(add, UiIcon.ADD)
-	options("activity_solution", "Tamang sagot", labels, int(item.solution))
+	var solution := options("activity_solution", "Tamang sagot", labels, int(item.solution))
+	solution.fit_to_longest_item = false
+	solution.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	for index in fields.size():
+		fields[index].text_changed.connect(func(value: String):
+			solution.set_item_text(index, choice_caption(value, index)))
+
+func choice_caption(value: String, index: int) -> String:
+	var text := value.strip_edges()
+	return "Pagpipilian %s" % (index + 1) if text.is_empty() else text
 
 func add_choice() -> void:
 	collect()
@@ -149,15 +176,27 @@ func remove_choice(index: int) -> void:
 	w.render()
 
 func show_editor() -> void:
-	w.field("activity_title", "Pamagat ng laro", activity.title)
-	w.field("activity_instructions", "Panuto", activity.instructions, true)
-	w.aralin_section("Gawain %s sa %s" % [item_index+1, activity.items.size()])
-	prepare_scoring()
+	var actions: HBoxContainer = w.shell.build_teacher_editor_footer()
+	var apply: Button = w.teacher_ui.detail_action("Isama sa draft", keep, false, actions)
+	apply.icon = null
+	apply.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply.accessibility_name = "Isama sa draft ng laro" if w.editor.content.get("kind", "lesson") == "game" else "Isama sa draft ng aralin"
+	var items := HBoxContainer.new()
+	items.add_theme_constant_override("separation", 8)
+	w.body.add_child(items)
+	item_arrow(items, -1, "Nakaraang gawain", UiIcon.BACK)
+	var position: Label = w.shell.home_text("Gawain %s sa %s" % [item_index + 1, activity.items.size()], 20 if w.large_text else 17, Color("443354"), 550)
+	position.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	position.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	position.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	items.add_child(position)
+	item_arrow(items, 1, "Susunod na gawain", UiIcon.FORWARD)
 	var i: Dictionary = activity.items[item_index]
-	w.field("activity_prompt", "Salita o tanong", i.prompt, true)
+	w.field("activity_prompt", "Tanong" if i.has("choices") else "Salita o tanong", i.prompt, true)
 	if i.has("passage"):
 		w.field("activity_passage", "Tekstong babalikan habang sumasagot", i.passage, true)
 	if i.has("choices"):
+		w.aralin_section("Mga pagpipilian")
 		show_choices(i)
 	if i.has("left"):
 		w.aralin_section("Mga kahulugan" if activity.mode == "matching" else "Mga pangkat")
@@ -192,25 +231,16 @@ func show_editor() -> void:
 		w.aralin_section("Mga bahagi ng pangungusap")
 		for n in range(i.tokens.size()):
 			w.field("token_"+str(n), "Bahagi " + str(n+1), i.tokens[n].text)
-		var orders: Array[String] = []
-		for order in i.solution:
-			var positions: Array[String] = []
-			for token_id in order:
-				var position: int = i.tokens.find_custom(func(token): return token.id == token_id)
-				positions.append(str(position + 1))
-			orders.append(", ".join(positions))
-		w.field("activity_orders", "Mga tamang ayos · isa sa bawat linya", "\n".join(orders), true)
-		w.teacher_ui.detail_note("Isulat ang bilang ng bawat bahagi sa tamang pagkakasunod-sunod, gaya ng 2, 1, 3. Gamitin ang bawat bahagi nang isang beses. Magdagdag ng linya para sa ibang tamang ayos.")
 		w.button("Magdagdag ng bahagi", func():
-			if not collect_orders(i):
-				return
 			collect()
 			if i.tokens.size() < 24:
-				var token_id := "token-"+str(w._uuid()).substr(0,8)
+				var token_id := "token-"+str(i.tokens.size()+1)
 				i.tokens.append({"id":token_id,"text":""})
-				for order in i.solution:
-					order.append(token_id)
+				i.solution.append(token_id)
 			w.render(), true)
+		w.teacher_ui.detail_note("Pagsasanay ito. Ang halimbawang pangungusap ay gabay, hindi awtomatikong marka.")
+	if i.has("meaning"):
+		w.field("activity_meaning", "Kahulugan", i.meaning, true)
 	if i.has("example"):
 		w.field("activity_example", "Halimbawang pangungusap", i.example, true)
 	if i.has("accepted"):
@@ -219,24 +249,11 @@ func show_editor() -> void:
 		if activity.mode == "typed_answer":
 			w.teacher_ui.detail_note("Hindi mahalaga ang laki ng letra at sobrang espasyo. Mahalaga ang baybay, bantas at mga tuldik.")
 	w.field("activity_explanation", "Paliwanag pagkatapos kumpirmahin", i.explanation, true)
-	if item_index > 0:
-		w.button("Nakaraang gawain", func():
-			if not collect_orders(i):
-				return
-			collect()
-			item_index -= 1
-			w.render(), true)
-	if item_index < activity.items.size()-1:
-		w.button("Susunod na gawain", func():
-			if not collect_orders(i):
-				return
-			collect()
-			item_index += 1
-			w.render(), true)
+	var details: VBoxContainer = w.teacher_ui.editor_section("Detalye ng laro", "activity:" + str(activity.id), false)
+	w.field("activity_title", "Pamagat ng laro", activity.title, false, details)
+	w.field("activity_instructions", "Panuto", activity.instructions, true, details)
 	if activity.items.size() < 20:
 		w.button("Magdagdag ng gawain", func():
-			if not collect_orders(i):
-				return
 			collect()
 			activity.items.append(new_item(activity.mode))
 			item_index = activity.items.size()-1
@@ -248,7 +265,6 @@ func show_editor() -> void:
 			item_index = maxi(0,item_index-1)
 			w.render(), true)
 	w._teacher_home_divider(w.body)
-	w.teacher_ui.detail_action("Isama sa draft ng laro" if w.editor.content.get("kind", "lesson") == "game" else "Isama sa draft ng aralin", keep)
 	w.teacher_ui.detail_risk_action("Alisin ang larong ito", func():
 		w.popup("Alisin ang laro sa draft?", "Hindi nito binabago ang nailathalang aralin.", func():
 			var remaining: Array = []
@@ -260,6 +276,20 @@ func show_editor() -> void:
 			w.route = "editor"
 			w.render()))
 
+func item_arrow(row: HBoxContainer, direction: int, caption: String, icon: Texture2D) -> void:
+	var target: Button = w.button("", func():
+		collect()
+		item_index += direction
+		w.render(), true, row)
+	target.custom_minimum_size = Vector2(48, 48)
+	target.accessibility_name = caption
+	target.tooltip_text = caption
+	UiIcon.button(target, icon, 18)
+	target.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var unavailable: bool = item_index + direction < 0 or item_index + direction >= activity.items.size()
+	target.set_meta("blocked", unavailable)
+	target.disabled = w.busy or unavailable
+
 func collect() -> void:
 	if not w.edit_fields.has("activity_title"):
 		return
@@ -268,7 +298,7 @@ func collect() -> void:
 	var i: Dictionary = activity.items[item_index]
 	i.prompt = w.edit_fields.activity_prompt.text
 	i.explanation = w.edit_fields.activity_explanation.text
-	for key in ["passage","example","hint"]:
+	for key in ["passage","meaning","example","hint"]:
 		if i.has(key):
 			i[key] = w.edit_fields["activity_"+key].text
 	if i.has("choices"):
@@ -289,51 +319,7 @@ func collect() -> void:
 	if i.has("accepted"):
 		i.accepted = Array(w.edit_fields.activity_accepted.text.split("\n", false))
 
-func prepare_scoring() -> void:
-	match activity.mode:
-		"flashcard":
-			for item in activity.items:
-				if not item.has("choices"):
-					item.choices = [item.get("meaning", ""), "", ""]
-					item.solution = 0
-					item.erase("meaning")
-			activity.scored = true
-		"typing":
-			for item in activity.items:
-				if not item.solution.is_empty() and item.solution[0] is String:
-					item.solution = [item.solution]
-			activity.scored = true
-
-
-func collect_orders(item: Dictionary) -> bool:
-	if not w.edit_fields.has("activity_orders"):
-		return true
-	var orders: Array = []
-	var valid := true
-	for line in w.edit_fields.activity_orders.text.split("\n", false):
-		if line.strip_edges().is_empty():
-			continue
-		var order: Array = []
-		for part in line.split(","):
-			var value: String = part.strip_edges()
-			var position := int(value) - 1 if value.is_valid_int() else -1
-			if position < 0 or position >= item.tokens.size() or order.has(item.tokens[position].id):
-				valid = false
-				break
-			order.append(item.tokens[position].id)
-		if order.size() != item.tokens.size() or orders.has(order):
-			valid = false
-		orders.append(order)
-	if not valid or orders.is_empty() or orders.size() > 10:
-		w.notify("Magbigay ng 1 hanggang 10 magkakaibang tamang ayos. Gamitin ang bawat bilang nang isang beses sa bawat linya.", "error")
-		return false
-	item.solution = orders
-	return true
-
-
 func keep() -> void:
-	if not collect_orders(activity.items[item_index]):
-		return
 	collect()
 	for index in range(activity.items.size()):
 		var item: Dictionary = activity.items[index]

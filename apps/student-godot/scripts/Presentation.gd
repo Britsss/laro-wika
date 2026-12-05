@@ -36,7 +36,10 @@ func display_unit(target: Control) -> float:
 	return display_density() / maxf(absf(transform.get_scale().y), 0.01)
 
 func style_caret(field: Control, teacher: bool) -> void:
-	field.add_theme_color_override("caret_color", Color("39734b") if teacher else Color("6741a5"))
+	var accent := Color("39734b") if teacher else Color("6741a5")
+	field.add_theme_color_override("caret_color", accent)
+	field.add_theme_color_override("selection_color", accent)
+	field.add_theme_color_override("font_selected_color", Color.WHITE)
 	field.add_theme_constant_override("caret_width", 3)
 	if field is LineEdit:
 		field.caret_blink = true
@@ -144,12 +147,28 @@ func style_student_scrollbar(bar: VScrollBar, width := 6) -> void:
 	bar.add_theme_stylebox_override("grabber_pressed", _student_range_box(Color("512788"), 6))
 
 func style_student_slider(slider: HSlider) -> void:
-	var track := _student_range_box(Color("d9c5eb"), 4)
+	style_setting_slider(slider, false)
+
+func style_setting_slider(slider: HSlider, teacher: bool) -> void:
+	var track := _student_range_box(Color("d7e4c9") if teacher else Color("d9c5eb"), 4)
 	track.content_margin_top = 4
 	track.content_margin_bottom = 4
 	slider.add_theme_stylebox_override("slider", track)
-	slider.add_theme_stylebox_override("grabber_area", _student_range_box(Color("8058b1"), 4))
-	slider.add_theme_stylebox_override("grabber_area_highlight", _student_range_box(Color("693ab1"), 4))
+	slider.add_theme_stylebox_override("grabber_area", _student_range_box(Color("55815a") if teacher else Color("8058b1"), 4))
+	slider.add_theme_stylebox_override("grabber_area_highlight", _student_range_box(Color("285f40") if teacher else Color("693ab1"), 4))
+	if teacher:
+		var rim := Gradient.new()
+		rim.offsets = PackedFloat32Array([0.0, 0.68, 0.78, 0.9, 1.0])
+		rim.colors = PackedColorArray([Color("ffd870"), Color("eeb62d"), Color("285f40"), Color("285f40"), Color.TRANSPARENT])
+		var thumb := GradientTexture2D.new()
+		thumb.width = 20
+		thumb.height = 20
+		thumb.fill = GradientTexture2D.FILL_RADIAL
+		thumb.fill_from = Vector2(0.5, 0.5)
+		thumb.fill_to = Vector2(1.0, 0.5)
+		thumb.gradient = rim
+		for state in ["grabber", "grabber_highlight", "grabber_disabled"]:
+			slider.add_theme_icon_override(state, thumb)
 
 func _student_range_box(color: Color, radius: int) -> StyleBoxFlat:
 	var box := StyleBoxFlat.new()

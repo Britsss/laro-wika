@@ -19,6 +19,7 @@ var student_role := true
 var _layout_generation := 0
 var teacher_flow := "signup"
 var _pending_signup_password := ""
+var _pending_student_password := ""
 var draft := {"name": "", "email": "", "identity": "", "code": ""}
 var preview_class: Dictionary = {}
 var resend_at := 0
@@ -212,14 +213,11 @@ func _fit_content() -> void:
 				control.custom_minimum_size.y = maxf(94, target + 16)
 			if _student_entry() and control is Button and control.get_parent() is LineEdit:
 				control.custom_minimum_size.x = maxf(77, target)
-				if screen == "student_login":
-					# Match the teacher eye's four-unit inset at its effective display scale.
-					var pixel_scale := maxf(get_viewport().get_stretch_transform().get_scale().x, 0.01)
-					var inset := 4.0 * maxf(720.0 / 414.0, 1.0 / pixel_scale)
-					control.offset_left = -control.custom_minimum_size.x - inset
-					control.offset_right = -inset
-				else:
-					control.offset_left = -control.custom_minimum_size.x - 8
+				# Keep the password eye inset consistent across student entry screens.
+				var pixel_scale := maxf(get_viewport().get_stretch_transform().get_scale().x, 0.01)
+				var inset := 4.0 * maxf(720.0 / 414.0, 1.0 / pixel_scale)
+				control.offset_left = -control.custom_minimum_size.x - inset
+				control.offset_right = -inset
 
 func _keyboard_layout() -> void:
 	_fit_content()
@@ -543,6 +541,7 @@ func _set_busy(value: bool, message := "") -> void:
 
 func show_landing() -> void:
 	_pending_signup_password = ""
+	_pending_student_password = ""
 	screen = "landing"
 	student_role = true
 	_base("Tara, matuto at maglaro!", "Tuklasin ang Filipino, kasama kami.")
@@ -566,6 +565,7 @@ func _landing_gap(height: float) -> void:
 
 func show_login(is_student: bool) -> void:
 	_pending_signup_password = ""
+	_pending_student_password = ""
 	screen = "student_login" if is_student else "teacher_login"
 	student_role = is_student
 	_base("Tuloy ka, kaibigan!" if is_student else "Maligayang pagbabalik!", "Gamitin ang username at password mula sa iyong guro." if is_student else "Ipagpatuloy ang paggabay sa iyong klase.", "Pagpasok ng mag-aaral" if is_student else "Pag-sign in ng guro")
@@ -730,6 +730,7 @@ func _submit_login() -> void:
 	if Backend.role == "teacher":
 		await show_teacher_home()
 	elif Backend.profile.get("must_change_password", true):
+		_pending_student_password = password
 		show_password_change()
 	else:
 		_student_destination()
@@ -746,8 +747,10 @@ func show_password_change() -> void:
 	screen = "password_change"
 	student_role = true
 	_base("Sarili mong password", "Palitan ang pansamantalang password mula sa guro.", "Sarili mong password")
-	_field("current", "Temporary password", true).text_submitted.connect(func(_text): _submit_password())
-	_field("replacement", "Bagong password", true).text_submitted.connect(func(_text): _submit_password())
+	if _pending_student_password.is_empty():
+		_field("current", "Temporary password", true).text_submitted.connect(func(_text): _submit_password())
+	var replacement := _field("replacement", "Bagong password", true)
+	replacement.text_submitted.connect(func(_text): _submit_password())
 	_student_hint(PASSWORD_MIN_HINT, fields.replacement)
 	var confirmation := _field("confirmation", "Ulitin ang bagong password", true)
 	confirmation.text_submitted.connect(func(_text): _submit_password())
@@ -755,7 +758,8 @@ func show_password_change() -> void:
 	_landing_gap(24)
 	_student_hint("Ikaw lang ang dapat makaalam ng bagong password.")
 	_student_link("Kailangan ng tulong?", _show_help)
-	fields.current.grab_focus()
+	var first_field: LineEdit = fields.get("current", replacement)
+	first_field.grab_focus()
 
 func _entry_password_error(password: String) -> String:
 	if password.to_utf8_buffer().size() > Backend.NEW_PASSWORD_MAX_BYTES:
@@ -765,7 +769,9 @@ func _entry_password_error(password: String) -> String:
 func _submit_password() -> void:
 	if busy:
 		return
-	var current := str(fields.current.text)
+	var current := _pending_student_password
+	if fields.has("current"):
+		current = str(fields.current.text)
 	var replacement := str(fields.replacement.text)
 	var errors := {}
 	if current.is_empty():
@@ -786,9 +792,19 @@ func _submit_password() -> void:
 	if generation != _layout_generation:
 		return
 	_set_busy(false)
+	var code: String = response.get("error", {}).get("code", "")
+	if response.get("password_changed", false) or code == "sign_in_again":
+		Backend.clear_session()
+		show_login(true)
+		_status("Napalitan na ang password. Pumasok muli gamit ang bagong password.")
+		return
+	if code == "current_password" and not _pending_student_password.is_empty():
+		_pending_student_password = ""
+		show_password_change()
 	for input in fields.values():
 		input.clear()
 	if not _error(response):
+		_pending_student_password = ""
 		_student_destination()
 		Notifications.show_message(self, "success", "Napalitan na ang password", "Handa na ang iyong bagong password.", {"persistent": true})
 
@@ -820,6 +836,7 @@ func _open_workspace(teacher: bool, initial_tab := 0) -> void:
 	workspace = load("res://scripts/LearningWorkspace.gd").new()
 	add_child(workspace)
 	workspace.signed_out.connect(_sign_out)
+	workspace.teacher_password_reset.connect(_show_teacher_reset_result)
 	await workspace.open(teacher, initial_tab)
 
 func _sign_out() -> void:
@@ -829,6 +846,19 @@ func _sign_out() -> void:
 	draft = {"name": "", "email": "", "identity": "", "code": ""}
 	Backend.logout()
 	show_landing()
+
+func _show_teacher_reset_result(unconfirmed: bool) -> void:
+	var email := str(Backend.profile.get("email", draft.email))
+	Notifications.reset()
+	Backend.clear_session()
+	GameAudio.end_session()
+	Motion.seen.clear()
+	draft = {"name": "", "email": email, "identity": "", "code": ""}
+	show_login(false)
+	if unconfirmed:
+		_status("Hindi nakumpirma ang pag-save. Subukan muna ang bagong password bago humiling ng isa pang code.", "warning")
+	else:
+		_status("Napalitan ang password. Maaari ka nang mag-sign in.", "success")
 
 func _on_expired() -> void:
 	Notifications.reset()
@@ -1070,14 +1100,12 @@ func _teacher_password_next() -> void:
 	fields.replacement.clear()
 	fields.confirmation.clear()
 	if response.get("error", {}).get("code", "") == "reset_unconfirmed":
-		show_login(false)
-		_status("Hindi nakumpirma ang pag-save. Subukan muna ang bagong password bago humiling ng isa pang code.", "warning")
+		_show_teacher_reset_result(true)
 		return
 	if _error(response):
 		return
 	if screen == "teacher_new_password":
-		show_login(false)
-		_status("Napalitan ang password. Maaari ka nang mag-sign in.", "success")
+		_show_teacher_reset_result(false)
 	else:
 		_pending_signup_password = password
 		resend_at = Time.get_ticks_msec() + 60000
@@ -1165,10 +1193,7 @@ func _teacher_verify() -> void:
 		return
 	var code := _teacher_normalize_code(str(fields.verification.text))
 	fields.verification.text = code
-	var valid := code.length() == 8
-	for character in code:
-		valid = valid and character in "0123456789"
-	if not valid:
+	if not Backend.teacher_code_valid(code):
 		_invalid("verification", "Ilagay ang 8-digit na code mula sa email.")
 		return
 	var generation := _layout_generation
@@ -1210,13 +1235,7 @@ func show_class_code() -> void:
 	input.text = draft.code
 	input.focus_exited.connect(func():
 		input.text = _normalize_class_code(input.text))
-	input.text_changed.connect(func(value: String):
-		preview_class = {}
-		var uppercase := value.to_upper()
-		if uppercase != value:
-			var caret := value.left(input.caret_column).to_upper().length()
-			input.text = uppercase
-			input.caret_column = caret)
+	input.text_changed.connect(func(_text): preview_class = {})
 	_student_hint("6 na letra o numero. Iba ito sa username.", input)
 	input.text_submitted.connect(func(_value): _lookup_class())
 	_student_action("Hanapin ang klase", _lookup_class, StudentEntryButton.FORWARD)
@@ -1369,7 +1388,6 @@ func _bind_password_eye(eye: Button, input: LineEdit, title: String, show_icon: 
 	eye.toggle_mode = true
 	eye.icon = show_icon
 	eye.accessibility_name = "Ipakita ang password: " + title
-	eye.tooltip_text = eye.accessibility_name
 	eye.toggled.connect(func(showing):
 		var caret := input.caret_column
 		var from := input.get_selection_from_column() if input.has_selection() else -1
@@ -1379,8 +1397,7 @@ func _bind_password_eye(eye: Button, input: LineEdit, title: String, show_icon: 
 		if to > from:
 			input.select(from, to)
 		eye.icon = hide_icon if showing else show_icon
-		eye.accessibility_name = ("Itago" if showing else "Ipakita") + " ang password: " + title
-		eye.tooltip_text = eye.accessibility_name)
+		eye.accessibility_name = ("Itago" if showing else "Ipakita") + " ang password: " + title)
 
 func _add_password_eye(input: LineEdit, title: String) -> void:
 	var eye := Button.new()
@@ -1498,7 +1515,7 @@ func _teacher_email_valid(value: String) -> bool:
 	return pattern.search(value) != null
 
 func _teacher_normalize_code(value: String) -> String:
-	return value.replace(" ", "").replace("-", "").replace("\t", "").replace("\r", "").replace("\n", "")
+	return Backend.normalize_teacher_code(value)
 
 func _teacher_validate(errors: Dictionary) -> bool:
 	for id in field_errors:

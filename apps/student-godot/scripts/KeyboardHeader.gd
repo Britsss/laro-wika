@@ -12,6 +12,7 @@ var gameplay := false:
 			gameplay = value
 			_styled_unit = 0.0
 var _row := HBoxContainer.new()
+var _format_icon := TextureRect.new()
 var _title := Label.new()
 var _back := Button.new()
 var _action: Callable
@@ -28,6 +29,10 @@ func _ready() -> void:
 	_back.add_theme_font_override("font", Typography.font("button", 2.0))
 	GameAudio.tag_button(_back)
 	_row.add_child(_back)
+	_format_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	_format_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	_format_icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_row.add_child(_format_icon)
 	_row.add_child(_title)
 	_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -46,7 +51,16 @@ func update(title: String, back: Callable, caption: String, teacher: bool) -> vo
 	if teacher != _teacher:
 		_styled_unit = 0.0
 	_teacher = teacher
+	if not teacher:
+		# Use the authored held state instead of the generic release tween.
+		_back.set_meta("student_tab_press", true)
+	else:
+		_back.remove_meta("student_tab_press")
 	refresh_style()
+
+func set_format_icon(texture: Texture2D) -> void:
+	_format_icon.texture = texture
+	_format_icon.visible = texture != null
 
 func refresh_style() -> void:
 	var canvas := get_viewport().get_stretch_transform().get_scale()
@@ -80,14 +94,24 @@ func refresh_style() -> void:
 	button.set_corner_radius_all(roundi(8 * unit))
 	button.content_margin_left = 9 * unit
 	button.content_margin_right = 9 * unit
-	for state in ["normal", "hover", "pressed", "focus"]:
+	for state in ["normal", "hover", "pressed", "hover_pressed"]:
 		_back.add_theme_stylebox_override(state, button)
+	if not _teacher:
+		var held := button.duplicate() as StyleBoxFlat
+		held.bg_color = Color("e6d8f3")
+		for state in ["pressed", "hover_pressed"]:
+			_back.add_theme_stylebox_override(state, held)
 	var focus := button.duplicate() as StyleBoxFlat
 	focus.border_color = Color("a67220")
 	focus.set_border_width_all(2)
 	_back.add_theme_stylebox_override("focus", focus)
 	_back.add_theme_color_override("font_color", tint)
+	if not _teacher:
+		focus.draw_center = false
+		for state in ["font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color"]:
+			_back.add_theme_color_override(state, tint)
 	_back.add_theme_font_size_override("font_size", ceili(14 * unit))
 	UiIcon.button(_back, UiIcon.BACK if _teacher else StudentEntryButton.BACK, ceili(18 * unit))
 	_title.add_theme_font_size_override("font_size", ceili(18 * unit))
 	_title.add_theme_color_override("font_color", tint)
+	_format_icon.custom_minimum_size.x = ceilf(26 * unit)

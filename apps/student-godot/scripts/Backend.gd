@@ -3,6 +3,7 @@ extends Node
 signal expired
 signal refresh_finished(result: Dictionary)
 signal offline_progress
+signal student_sync_finished
 
 var base_url := ""
 var publishable_key := ""
@@ -16,6 +17,8 @@ var _generation := 0
 const NEW_PASSWORD_MIN_CHARACTERS := 15
 const NEW_PASSWORD_MAX_BYTES := 72
 const NEW_PASSWORD_HINT := "Hindi bababa sa 15 karakter. Hanggang 72 byte; mas maikli ang puwedeng ilagay kung may emoji."
+const LOGIN_CONNECT_TIMEOUT := 5.0
+const CONNECTION_DEADLINE_EXPIRED := -2
 var recovery_token := ""
 var refresh_token := ""
 var expires_at := 0
@@ -25,6 +28,7 @@ var _vault: Object
 var _refresh_clock := 0.0
 var offline_store: RefCounted
 var _offline_busy := false
+var _student_sync_running := false
 
 func offline_enabled() -> bool:
 	return offline_store != null
@@ -104,7 +108,8 @@ func _notification(what: int) -> void:
 
 func _resume_session() -> void:
 	var result := await refresh_session()
-	if not result.has("error") and not token.is_empty():
+	var workspace_checks_profile := role == "student" and offline_enabled() and not classroom.is_empty()
+	if not result.has("error") and not token.is_empty() and not workspace_checks_profile:
 		await load_profile()
 
 func _persist() -> void:
@@ -184,6 +189,17 @@ func refresh_session(force := false) -> Dictionary:
 static func new_password_valid(password: String) -> bool:
 	return password.length() >= NEW_PASSWORD_MIN_CHARACTERS and password.to_utf8_buffer().size() <= NEW_PASSWORD_MAX_BYTES
 
+static func normalize_teacher_code(value: String) -> String:
+	return value.replace(" ", "").replace("-", "").replace("\t", "").replace("\r", "").replace("\n", "")
+
+static func teacher_code_valid(code: String) -> bool:
+	if code.length() != 8:
+		return false
+	for character in code:
+		if character not in "0123456789":
+			return false
+	return true
+
 func configured() -> bool:
 	if base_url.begins_with("http://127.0.0.1:"):
 		return not publishable_key.is_empty()
@@ -206,6 +222,9 @@ func clear_session() -> void:
 		offline_store.active = false
 	offline_store = null
 	_offline_busy = false
+	if _student_sync_running:
+		_student_sync_running = false
+		student_sync_finished.emit()
 	token = ""
 	role = ""
 	profile = {}
@@ -217,19 +236,19 @@ func clear_session() -> void:
 	if session_storage_available() and not _vault.clearSession():
 		push_warning("Secure session removal failed.")
 
-func _request(path: String, body: Dictionary, authenticated := true, credential := "") -> Dictionary:
+func _request(path: String, body: Dictionary, authenticated := true, credential := "", during_login := false) -> Dictionary:
 	if authenticated and credential.is_empty() and not refresh_token.is_empty():
 		var refreshed := await refresh_session()
 		if refreshed.has("error"):
 			return refreshed
-	var result := await _transport(path, body, authenticated, credential)
+	var result := await _transport(path, body, authenticated, credential, during_login)
 	var code: String = result.get("error", {}).get("code", "")
 	# Only retry a request rejected before execution; keep its original operation ID.
 	if code == "session_expired" and authenticated and credential.is_empty() and not refresh_token.is_empty():
 		var refreshed := await refresh_session(true)
 		if refreshed.has("error"):
 			return refreshed
-		result = await _transport(path, body, authenticated, credential)
+		result = await _transport(path, body, authenticated, credential, during_login)
 		code = result.get("error", {}).get("code", "")
 	if code in ["session_invalid", "session_expired"] and authenticated and credential.is_empty():
 		_lock_offline()
@@ -237,25 +256,26 @@ func _request(path: String, body: Dictionary, authenticated := true, credential 
 		expired.emit()
 	return result
 
-func _transport(path: String, body: Dictionary, authenticated := true, credential := "") -> Dictionary:
+func _transport(path: String, body: Dictionary, authenticated := true, credential := "", during_login := false) -> Dictionary:
 	if not configured():
 		return {"error": {"code": "configuration", "message": "Hindi makakonekta ang app sa serbisyo ng account. Ipasuri ang configuration sa tagapangasiwa."}}
 	var generation := _generation
-	var request := HTTPRequest.new()
-	request.timeout = 30.0
-	add_child(request)
 	var headers := PackedStringArray(["Content-Type: application/json", "apikey: " + publishable_key])
 	if authenticated:
 		headers.append("Authorization: Bearer " + (credential if not credential.is_empty() else token))
-	var method := HTTPClient.METHOD_PUT if path == "/auth/v1/user" else HTTPClient.METHOD_POST
-	var started := request.request(base_url + path, headers, method, JSON.stringify(body))
-	if started != OK:
-		request.queue_free()
-		return {"error": {"code": "network", "message": "Hindi makakonekta. Subukan muli kapag may koneksiyon."}}
-	var response: Array = await request.request_completed
-	request.queue_free()
+	var method := HTTPClient.METHOD_POST
+	if path == "/auth/v1/user":
+		method = HTTPClient.METHOD_GET if body.is_empty() else HTTPClient.METHOD_PUT
+	var url := base_url + path
+	var payload := "" if method == HTTPClient.METHOD_GET else JSON.stringify(body)
+	var watch_connection := during_login and not OS.has_feature("web")
+	var response := await _send_http(url, headers, method, payload, watch_connection)
+	if response.is_empty() and watch_connection and generation == _generation:
+		response = await _send_http(url, headers, method, payload, watch_connection)
 	if generation != _generation:
 		return {"error": {"code": "cancelled", "message": "Kinansela ang kahilingan."}}
+	if response.is_empty() or response[0] == -1:
+		return {"error": {"code": "network", "message": "Hindi makakonekta. Subukan muli kapag may koneksiyon."}}
 	if response[0] != HTTPRequest.RESULT_SUCCESS:
 		return {"error": {"code": "unconfirmed", "message": "Walang kumpirmasyon mula sa server. Suriin ang koneksiyon bago subukan muli."}}
 	if response[1] == 204:
@@ -266,6 +286,36 @@ func _transport(path: String, body: Dictionary, authenticated := true, credentia
 	if response[1] >= 400:
 		return _http_error(path, response[1], parsed)
 	return parsed
+
+func _send_http(url: String, headers: PackedStringArray, method: HTTPClient.Method, payload: String, watch_connection: bool) -> Array:
+	var request := HTTPRequest.new()
+	request.timeout = 30.0
+	if watch_connection:
+		# A redirected request may already have reached the original server.
+		request.max_redirects = 0
+	add_child(request)
+	var started := request.request(url, headers, method, payload)
+	if started != OK:
+		request.queue_free()
+		return [-1]
+	if watch_connection:
+		var deadline := Timer.new()
+		deadline.one_shot = true
+		deadline.ignore_time_scale = true
+		request.add_child(deadline)
+		deadline.timeout.connect(func():
+			var status := request.get_http_client_status()
+			if status in [HTTPClient.STATUS_RESOLVING, HTTPClient.STATUS_CONNECTING]:
+				request.cancel_request()
+				request.request_completed.emit(CONNECTION_DEADLINE_EXPIRED, 0, PackedStringArray(), PackedByteArray())
+		)
+		deadline.start(LOGIN_CONNECT_TIMEOUT)
+	var response: Array = await request.request_completed
+	request.queue_free()
+	# HTTPRequest's own deadline also covers waiting for a response, which cannot be retried safely.
+	if watch_connection and response[0] in [CONNECTION_DEADLINE_EXPIRED, HTTPRequest.RESULT_CANT_RESOLVE, HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR]:
+		return []
+	return response
 
 func _http_error(path: String, status: int, parsed: Dictionary) -> Dictionary:
 	var detail: Dictionary = parsed.error if parsed.get("error") is Dictionary else parsed
@@ -290,18 +340,18 @@ func _http_error(path: String, status: int, parsed: Dictionary) -> Dictionary:
 
 func login_student(username: String, password: String) -> Dictionary:
 	clear_session()
-	var response := await _request("/functions/v1/student-session", {"action": "login", "username": username.strip_edges(), "password": password}, false)
+	var response := await _request("/functions/v1/student-session", {"action": "login", "username": username.strip_edges(), "password": password}, false, "", true)
 	if response.has("error"):
 		return response
 	var accepted := _accept_session(response.get("session", {}))
 	if accepted.has("error"):
 		return accepted
-	return await load_profile()
+	return await load_profile(true)
 
 func login_teacher(email: String, password: String) -> Dictionary:
 	clear_session()
 	var generation := _generation
-	var response := await _request("/auth/v1/token?grant_type=password", {"email": email.strip_edges(), "password": password}, false)
+	var response := await _request("/auth/v1/token?grant_type=password", {"email": email.strip_edges(), "password": password}, false, "", true)
 	if response.has("error"):
 		return response
 	var accepted := _accept_session(response)
@@ -309,7 +359,7 @@ func login_teacher(email: String, password: String) -> Dictionary:
 		return accepted
 	var user: Dictionary = response.get("user", {})
 	var display_name := str(user.get("user_metadata", {}).get("display_name", email.get_slice("@", 0)))
-	var onboarding := await account({"action": "onboard_teacher", "display_name": display_name})
+	var onboarding := await account({"action": "onboard_teacher", "display_name": display_name}, true)
 	if onboarding.get("error", {}).get("code") == "cancelled":
 		return onboarding
 	if generation != _generation:
@@ -318,7 +368,7 @@ func login_teacher(email: String, password: String) -> Dictionary:
 		clear_session()
 		onboarding.error.message = "Hindi mabuksan ang profile ng guro. Subukan muli mamaya."
 		return onboarding
-	var me := await load_profile()
+	var me := await load_profile(true)
 	if generation != _generation:
 		return {"error": {"code": "cancelled"}}
 	if me.has("error"):
@@ -330,8 +380,8 @@ func login_teacher(email: String, password: String) -> Dictionary:
 		return {"error": {"message": "Gamitin ang teacher account para sa bahaging ito."}}
 	return me
 
-func load_profile() -> Dictionary:
-	var response := await account({"action": "me"})
+func load_profile(during_login := false) -> Dictionary:
+	var response := await account({"action": "me"}, during_login)
 	if response.has("error"):
 		if response.error.get("code") == "not_allowed":
 			_lock_offline()
@@ -348,8 +398,8 @@ func load_profile() -> Dictionary:
 			offline_store.enroll(profile, classroom)
 	return response
 
-func account(body: Dictionary) -> Dictionary:
-	var result := await _request("/functions/v1/account-api", body)
+func account(body: Dictionary, during_login := false) -> Dictionary:
+	var result := await _request("/functions/v1/account-api", body, true, "", during_login)
 	if body.get("action") == "update_student_avatar" and result.has("error"):
 		var code := str(result.error.get("code", ""))
 		result.error.message = {
@@ -368,26 +418,24 @@ func confirm_student_avatar(avatar: String) -> void:
 func learning(body: Dictionary) -> Dictionary:
 	if offline_store == null or role != "student":
 		return await _learning_raw(body)
+	var store := offline_store
+	if _student_sync_running:
+		if body.action in store.WRITES and not _student_write_needs_confirmation(store, body):
+			# The sync owns server writes. Local appends can continue while it awaits I/O.
+			return store.queue_write(body)
+		if body.action == "workspace" or body.action in store.WRITES:
+			await student_sync_finished
+			if store != offline_store:
+				return store.failure("cancelled", "Kinansela ang kahilingan.")
+		else:
+			return await _learning_raw(body)
 	if _offline_busy:
 		return {"error":{"code":"offline_busy","message":"Sandali lang, nagsi-sync pa."}}
-	var store := offline_store
 	if body.action == "workspace":
 		_offline_busy = true
-		var me := await load_profile()
-		var result: Dictionary
-		if me.has("error"):
-			if me.error.get("code") in store.TRANSIENT and store.can_restore():
-				store.offline = true
-				result = store.view()
-			else:
-				result = me
-		else:
-			result = await store.refresh(_learning_raw, body.get("retry_conflicts", false))
-			if result.get("error", {}).get("code") == "not_allowed":
-				store.lock()
-				clear_session()
-				expired.emit()
-		_offline_busy = false
+		var result := await _refresh_student_store(store, body.get("retry_conflicts", false), true)
+		if store == offline_store:
+			_offline_busy = false
 		return result
 	if body.action not in store.WRITES:
 		return await _learning_raw(body)
@@ -395,11 +443,11 @@ func learning(body: Dictionary) -> Dictionary:
 	if store.offline and body.action in ["submit_activity", "advance_activity", "resume_activity"]:
 		var timed: Dictionary = store.find_attempt(store.view(), "activity_attempts", body)
 		if timed.get("mode") == "time_attack" and timed.get("kind") == "assessment":
-			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa unang pagtataya sa Oras-salita."}}
+			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
 	_offline_busy = true
 	var local: Dictionary = store.queue_write(body)
 	if not local.has("error") and not store.offline:
-		var synced: Dictionary = await store.synchronize(_learning_raw)
+		var synced: Dictionary = await store.synchronize(_student_learning_raw.bind(store))
 		if synced.has("error"):
 			if synced.error.get("code") in store.TRANSIENT:
 				store.offline = true
@@ -410,14 +458,79 @@ func learning(body: Dictionary) -> Dictionary:
 		else:
 			local = synced.results.get(body.operation_id, local)
 	if not local.has("error") and store.offline and local.get("activity_attempt", {}).get("mode") == "time_attack" and local.activity_attempt.get("kind") == "assessment":
-		local = {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa unang pagtataya sa Oras-salita."}}
-	_offline_busy = false
+		local = {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
+	if store == offline_store:
+		_offline_busy = false
 	return local
+
+func student_sync_available() -> bool:
+	return role == "student" and offline_enabled() and not _offline_busy
+
+func sync_student_in_background(reload_workspace: bool) -> Dictionary:
+	if not student_sync_available():
+		return {"error":{"code":"offline_busy"}}
+	var store := offline_store
+	var generation := _generation
+	_offline_busy = true
+	_student_sync_running = true
+	var result := await _refresh_student_store(store, false, reload_workspace)
+	if generation == _generation:
+		_offline_busy = false
+		_student_sync_running = false
+		student_sync_finished.emit()
+	return result
+
+func _refresh_student_store(store: RefCounted, retry_conflicts: bool, reload_workspace: bool) -> Dictionary:
+	var previous_class := str(classroom.get("id", ""))
+	var me := await load_profile()
+	if store != offline_store:
+		return store.failure("cancelled", "Kinansela ang kahilingan.")
+	if me.has("error"):
+		if me.error.get("code") in store.TRANSIENT and store.can_restore():
+			store.offline = true
+			return store.view()
+		return me
+	if classroom.is_empty():
+		return {}
+	if store.state["class"].get("id") != classroom.id:
+		return store.failure("offline_storage", "Hindi ma-save ang pagbabago ng klase sa device.")
+	reload_workspace = reload_workspace or previous_class != str(classroom.id) or store.offline
+	store.offline = false
+	var result: Dictionary = await store.refresh(_student_learning_raw.bind(store), retry_conflicts, reload_workspace)
+	if store == offline_store and result.get("error", {}).get("code") == "not_allowed":
+		store.lock()
+		clear_session()
+		expired.emit()
+	return result
+
+func _student_learning_raw(body: Dictionary, store: RefCounted) -> Dictionary:
+	if store != offline_store:
+		return store.failure("cancelled", "Kinansela ang kahilingan.")
+	return await _learning_raw(body)
+
+func _student_write_needs_confirmation(store: RefCounted, body: Dictionary) -> bool:
+	if body.get("input_method") == "voice":
+		return true
+	if not body.has("activity_id"):
+		return false
+	var snapshot: Dictionary = store.view()
+	if body.action == "start_activity":
+		for item in snapshot.get("lessons", []):
+			if item.id == body.lesson_id:
+				for activity in item.content.get("activities", []):
+					if activity.id == body.activity_id:
+						return activity.mode == "time_attack" and not body.get("practice", false)
+		return false
+	var record: Dictionary = store.find_attempt(snapshot, "activity_attempts", body)
+	return record.get("mode") == "time_attack" and record.get("kind") == "assessment"
 
 func _learning_raw(body: Dictionary) -> Dictionary:
 	if role == "student" and body.action in ["workspace", "content_manifest", "download_content"]:
 		body = body.duplicate()
 		body.supports_lesson_revisions = true
+	elif role == "teacher" and body.action == "workspace":
+		body = body.duplicate()
+		body.supports_lesson_archive = true
 	return await _request("/functions/v1/learning-api", body)
 
 func change_password(current: String, replacement: String) -> Dictionary:
@@ -427,14 +540,38 @@ func change_password(current: String, replacement: String) -> Dictionary:
 	var accepted := _accept_session(response.get("session", {}))
 	if accepted.has("error"):
 		clear_session()
+		accepted.password_changed = true
 		return accepted
-	return await load_profile()
+	var updated := await load_profile()
+	if updated.has("error"):
+		updated.password_changed = true
+	return updated
 
 func teacher_signup(name: String, email: String, password: String) -> Dictionary:
 	var response := await _request("/auth/v1/signup", {"email": email, "password": password, "data": {"display_name": name}}, false)
 	if response.get("error", {}).get("code") in ["user_already_exists", "email_exists"]:
 		return {}
 	return response
+
+func teacher_sign_in_email() -> String:
+	var value = profile.get("email")
+	return value.strip_edges() if value is String else ""
+
+func load_teacher_sign_in_email() -> Dictionary:
+	var missing := {"error": {"message": "Hindi makita ang email sa pag-sign in. Mag-sign in muli at subukan ulit."}}
+	if role != "teacher" or token.is_empty() or user_id.is_empty():
+		return missing
+	var identity := user_id
+	var result := await _request("/auth/v1/user", {})
+	if result.has("error"):
+		return result
+	if role != "teacher" or user_id != identity or result.get("id") != identity:
+		return missing
+	var email = result.get("email")
+	if not email is String or email.strip_edges().is_empty():
+		return missing
+	profile.email = email.strip_edges()
+	return {"email": profile.email}
 
 func teacher_send_code(email: String, recovery: bool) -> Dictionary:
 	var body := {"email": email} if recovery else {"email": email, "type": "signup"}
@@ -444,30 +581,39 @@ func teacher_send_code(email: String, recovery: bool) -> Dictionary:
 	return response
 
 func teacher_verify(email: String, code: String, recovery: bool) -> Dictionary:
+	var result := await verify_teacher_code(email, code, recovery)
+	if result.has("error"):
+		return result
+	if recovery:
+		recovery_token = result.credential
+	else:
+		await _request("/auth/v1/logout?scope=local", {}, true, result.credential)
+	return {"verified": true}
+
+func verify_teacher_code(email: String, code: String, recovery: bool) -> Dictionary:
 	var response := await _request("/auth/v1/verify", {"email": email, "token": code, "type": "recovery" if recovery else "signup"}, false)
 	if response.has("error"):
 		return response
 	var access := str(response.get("access_token", ""))
 	if access.is_empty():
 		return {"error": {"message": "Walang verification session. Magpadala muli ng code."}}
-	if recovery:
-		recovery_token = access
-	else:
-		await _request("/auth/v1/logout?scope=local", {}, true, access)
-	return {"verified": true}
+	return {"credential": access}
 
 func teacher_reset(password: String) -> Dictionary:
-	if recovery_token.is_empty():
+	var result := await reset_teacher_password(password, recovery_token)
+	if not result.has("error") or result.error.get("code") == "reset_unconfirmed":
+		recovery_token = ""
+	return result
+
+func reset_teacher_password(password: String, credential: String) -> Dictionary:
+	if credential.is_empty():
 		return {"error": {"message": "Patunayan muli ang reset code."}}
-	var credential := recovery_token
 	var response := await _request("/auth/v1/user", {"password": password}, true, credential)
 	var code := str(response.get("error", {}).get("code", ""))
 	if code in ["unconfirmed", "response"]:
-		recovery_token = ""
 		return {"error": {"code": "reset_unconfirmed"}}
 	if response.has("error"):
 		return response
-	recovery_token = ""
 	await _request("/auth/v1/logout?scope=global", {}, true, credential)
 	return response
 
