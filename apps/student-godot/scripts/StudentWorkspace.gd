@@ -434,9 +434,7 @@ func overview() -> void:
 	var bookmarked := clampi(int(reading.page), 0, page_count - 1)
 	var action := "Basahin muli" if reading.complete else ("Ituloy ang pagbasa" if bookmarked > 0 else "Simulan ang pagbasa")
 	var read := _entry_action(w.body, action, func():
-		w.page = 0 if reading.complete else bookmarked
-		w.route = "reader"
-		w.render())
+		w.begin_lesson_reading(0 if reading.complete else bookmarked))
 	read.name = "AralinRead"
 	var activities: Array = item.content.get("activities", [])
 	if reading.complete and (not item.content.questions.is_empty() or not activities.is_empty()):
@@ -614,7 +612,7 @@ func progress() -> void:
 	for item in publications:
 		for activity in item.content.get("activities", []):
 			var mode := str(activity.get("mode", ""))
-			if mode in ["flashcard", "typing"] or authored_results.has([item.id, activity.id]):
+			if Progression.practice_only(activity) or authored_results.has([item.id, activity.id]):
 				continue
 			var game_title: String = w.activity_ui.NAMES.get(mode, "Laro")
 			assessment_rows.append(_progress_assessment(_progress_game_title(game_title, str(item.content.title)), {}))
@@ -653,7 +651,7 @@ func progress() -> void:
 	var remaining: int = int(totals.xp_remaining) / Progression.XP_PER_COMPLETION
 	copy(rewards, "%d pang pagbasa o pagtataya para maabot ang Antas %d." % [remaining, totals.level + 1], _progress_size())
 	disclosure("Paano nakukuha ang mga gantimpala?", "ProgressRewardRules", func():
-		copy(w.body, "Maaaring mapataas sa pagsasanay ang bituin ng bawat pagtataya. Makakakuha ng 3 bituin sa %d%% pataas, 2 mula %d%% hanggang bago %d%%, at 1 sa mas mababa sa %d%%." % [
+		copy(w.body, "Sa unang pagtataya nakukuha ang mga bituin. Makakakuha ng 3 bituin sa %d%% pataas, 2 mula %d%% hanggang bago %d%%, at 1 sa mas mababa sa %d%%." % [
 			Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT, Progression.THREE_STAR_PERCENT, Progression.TWO_STAR_PERCENT], _progress_size())
 		copy(w.body, "%d XP sa unang pagkumpleto ng bawat pagbasa at bawat may-markang pagtataya. Madaragdag ang gantimpala kapag nakumpirma ang tala." % Progression.XP_PER_COMPLETION, _progress_size())
 	, rewards)
@@ -866,12 +864,12 @@ func gallery() -> void:
 		_compact_title(panel, featured.title)
 		copy(panel, featured.publication, 19 if w.large_text else 16)
 		if featured.offline_timed:
-			copy(panel, "Offline na pagsasanay · Walang marka", 18 if w.large_text else 15)
+			copy(panel, "Kailangan ng internet sa unang pagtataya.", 18 if w.large_text else 15)
 		var target := _entry_action(panel, featured.caption, featured.action)
 		target.name = "LaroFeatured"
 		target.accessibility_name = "%s. %s. %s." % [featured.caption, featured.title, featured.publication]
 		if featured.offline_timed:
-			target.accessibility_name += " Offline na pagsasanay. Walang marka."
+			target.accessibility_name += " Kailangan ng internet sa unang pagtataya."
 
 	for item in missing:
 		var caption := "Kumonekta para mag-download"
@@ -901,9 +899,11 @@ func gallery() -> void:
 func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionary, read: bool, offline: bool) -> Dictionary:
 	var legacy := activity.is_empty()
 	var mode := str(activity.get("mode", ""))
-	var practice := mode in ["flashcard", "typing"]
+	var practice := Progression.practice_only(activity)
 	var offline_timed := offline and mode == "time_attack"
 	var attempt: Dictionary = w.attempt_for(item.id) if legacy else w.activity_ui.attempt_for(item.id, activity.id)
+	if not practice and attempt.get("kind") == "practice":
+		attempt = {}
 	var complete: bool = attempt.get("complete", false)
 	var locked := not prerequisite.is_empty()
 	var action: Callable
@@ -914,26 +914,26 @@ func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionar
 	else:
 		action = w.activity_ui.open.bind(item, activity)
 	var caption := "Buksan ang laro"
-	if offline_timed:
-		caption = "Buksan ang pagsasanay"
-	elif complete:
-		caption = "Tingnan ang resulta" if legacy else "Balikan ang laro"
+	if complete:
+		caption = "Balikan ang laro" if practice else "Tingnan ang unang resulta"
+	elif offline_timed:
+		caption = "Kumonekta para sa unang pagtataya"
 	elif not attempt.is_empty():
-		caption = "Ituloy ang laro"
+		caption = "Ituloy ang laro" if practice else "Ituloy ang pagtataya"
 	var status := caption
 	if locked:
 		status = Progression.lock_text(prerequisite)
 	elif not read:
 		status = "Basahin ang aralin"
-	elif offline_timed:
-		status += " · Walang marka"
-	elif mode == "time_attack":
+	elif attempt.get("pending_sync", false):
+		status += " · Naghihintay ng sync"
+	elif mode == "time_attack" and not offline_timed:
 		status += " · 20 segundo bawat tanong"
 	return {
 		"title": "Pili-salita" if legacy else str(w.activity_ui.NAMES.get(mode, mode)),
 		"publication": str(item.content.title),
 		"practice": practice,
-		"offline_timed": offline_timed,
+		"offline_timed": offline_timed and not complete,
 		"playable": read and not locked,
 		"locked": locked,
 		"complete": complete,
@@ -978,8 +978,8 @@ func first_missed(record: Dictionary) -> int:
 
 func show_personal_best(record: Dictionary) -> int:
 	var best := Progression.best_stars(record, confirmed_totals())
-	if best > 0:
-		w.label("Pinakamahusay: %d sa 3 bituin" % best, 24)
+	if best > 0 and record.get("kind") == "practice":
+		w.label("Unang pagtataya: %d sa 3 bituin" % best, 24)
 	return best
 
 func assessment_result(record: Dictionary) -> String:

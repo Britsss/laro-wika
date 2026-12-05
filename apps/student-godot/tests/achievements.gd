@@ -112,8 +112,11 @@ func run() -> void:
 			var badge := ws.find_child("Badge_" + definition.id, true, false)
 			var medal := badge.find_child("Medal", true, false) if badge else null
 			var artwork: Texture2D = medal.get("artwork") if medal else null
-			var expected_path := "res://assets/workspace/badges/%s-%s.png" % [definition.id, state]
-			check(artwork != null and artwork.resource_path == expected_path, "%s artwork for %s" % [state, definition.id])
+			var index := catalog.find(definition)
+			var expected_origin := Vector2(index % 3 * 512, floori(index / 3.0) * 512)
+			check(artwork is AtlasTexture and artwork.atlas.resource_path == "res://assets/workspace/badges/milestone-medals.png"
+				and artwork.region == Rect2(expected_origin, Vector2(512, 512))
+				and medal.earned == (state == "earned"), "%s artwork for %s" % [state, definition.id])
 	reset()
 	var receipt := {"new_achievements":[first,{"student_id":"fictional","achievement_id":"activity_1","awarded_at":"2026-10-28T01:00:00Z","backfilled":false}]}
 	ws.accept_achievements(receipt)
@@ -139,7 +142,7 @@ func run() -> void:
 	recovery.loading = false
 	recovery.selected_class = ws.selected_class
 	recovery.data = sample.duplicate(true)
-	var completed := {"reading":{"page":0,"complete":true},"new_achievements":receipt.new_achievements}
+	var completed := {"reading":{"lesson_id":"fictional","page":0,"complete":true},"new_achievements":receipt.new_achievements}
 	recovery.replies = [{"error":{"code":"network"}}]
 	await recovery.write({"action":"reading","lesson_id":"fictional","page":0,"complete":true})
 	check(recovery.achievement_notices.is_empty(),"unknown outcome never celebrates")
@@ -175,7 +178,7 @@ func run() -> void:
 	reset()
 	ws.teacher = true
 	ws.route = "report_detail"
-	ws.report = {"lesson":{"id":"fictional-lesson","content":{"questions":[]}},"achievement_catalog":catalog,"selected_student":{"first_name":"Maya","last_name":"Santos","username":"fictional.learner","reading":null,"attempt":null,"achievements":[first]}}
+	ws.report = {"lesson":{"id":"fictional-lesson","content":{"title":"Kathang aralin","questions":[]}},"achievement_catalog":catalog,"selected_student":{"first_name":"Maya","last_name":"Santos","username":"fictional.learner","reading":null,"attempt":null,"achievements":[first]}}
 	ws.render()
 	check(text_in(ws,"Mga Nakamit · kabuuan sa klase"),"teacher cumulative label")
 	check(text_in(ws,"Unang Pagbasa"),"teacher badge name")

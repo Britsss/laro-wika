@@ -121,8 +121,8 @@ func configure(spec: Dictionary, teacher: bool, entry := false) -> void:
 		ink = Color("654487")
 	var achievement_id: String = spec.get("achievement_id", "")
 	var badge: Texture2D
-	if variant == "milestone" and achievement_id in MEDAL.ARTWORK_IDS:
-		badge = load("res://assets/workspace/badges/%s-earned.png" % achievement_id) as Texture2D
+	if variant == "milestone":
+		badge = MEDAL.badge_texture(achievement_id)
 	_earned_badge = badge != null
 	if _earned_badge:
 		artwork.texture = badge

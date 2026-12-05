@@ -50,11 +50,45 @@ func profile() -> void:
 	identity.add_child(name_tools)
 	_name_editor(name_tools, name_value)
 	_avatar_picker(identity, avatar, name_tools)
+	_show_profile_badges()
 	_connection_status()
 	var help := section("")
 	disclosure("Kailangan ko ng tulong", "StudentHelp", func():
 		copy(w.body, "Lumapit sa guro kung kailangan mo ng tulong sa account o aralin."), help)
 	_size_account_controls()
+
+func _show_profile_badges() -> void:
+	var awards: Array = w.data.get("achievements", []).duplicate()
+	if awards.is_empty():
+		return
+	awards.sort_custom(func(first, second):
+		if first.awarded_at == second.awarded_at:
+			return first.achievement_id < second.achievement_id
+		return first.awarded_at > second.awarded_at)
+	var definitions := {}
+	for definition in w.data.get("achievement_catalog", []):
+		definitions[definition.id] = definition
+	var badges := HFlowContainer.new()
+	badges.name = "ProfileBadges"
+	badges.accessibility_name = "Mga nakamit"
+	badges.alignment = FlowContainer.ALIGNMENT_CENTER
+	badges.add_theme_constant_override("h_separation", 8)
+	badges.add_theme_constant_override("v_separation", 6)
+	for award in awards:
+		var definition: Dictionary = definitions.get(award.achievement_id, {})
+		if definition.is_empty():
+			continue
+		var medal := preload("res://scripts/AchievementMedal.gd").new()
+		medal.name = "Badge_" + str(definition.id)
+		medal.achievement_id = str(definition.id)
+		medal.earned = true
+		medal.icon_size = 58
+		medal.accessibility_name = str(definition.name)
+		badges.add_child(medal)
+	if badges.get_child_count() > 0:
+		section("").add_child(badges)
+	else:
+		badges.free()
 
 func _avatar_art(id: String, dimensions: Vector2) -> TextureRect:
 	var art: TextureRect = w.shell.home_art(AVATARS[id][1], dimensions)

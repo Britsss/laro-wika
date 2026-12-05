@@ -68,6 +68,7 @@ export function supabaseServices(url: string, publishable: string, secretKey: st
     if (error.message?.includes('credentials_unavailable')) throw new AppError(409, 'credentials_unavailable', 'These credentials were already retrieved. Reset the password if the handoff was lost.');
     if (error.message?.includes('account_busy')) throw new AppError(409, 'account_busy', 'A password operation is still in progress. Wait two minutes before retrying the same request.');
     if (error.message === 'lesson_locked') throw new AppError(409, 'lesson_locked', 'Tapusin muna ang pagbasa sa naunang aralin.');
+    if (error.message === 'lesson_archived') throw new AppError(409, 'lesson_archived', 'Naka-archive ang aralin. Maipapasa ang nakabinbing gawain kapag ibinalik ito.');
     if (error.message?.includes('not_owned')) throw new AppError(403, 'not_allowed', 'This account cannot access that request.');
     throw new AppError(503, 'provider', 'The account service could not confirm this request. Check its status before retrying.');
   }

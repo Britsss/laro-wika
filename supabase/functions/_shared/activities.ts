@@ -2,7 +2,7 @@ import { AppError } from './contracts.ts';
 
 export const MODES = ['multiple_choice','matching','drag_match','flashcard','story','time_attack','typing','typed_answer','spoken_answer'] as const;
 export type ActivityMode = typeof MODES[number];
-export type Activity = { id: string; mode: ActivityMode; title: string; instructions: string; items: ActivityItem[] };
+export type Activity = { id: string; mode: ActivityMode; title: string; instructions: string; scored?: true; items: ActivityItem[] };
 export type ActivityItem = { id: string; prompt: string; explanation: string; [key: string]: any };
 export type ActivityAttempt = { id:string; student_id:string; lesson_id:string; activity_id:string; mode:ActivityMode; kind:'assessment'|'practice'; answers:Array<Record<string,unknown>>; complete:boolean; score:number|null; total:number; state:'active'|'paused'|'feedback'|'complete'; deadline:string|null; remaining_ms:number; voice_retry_index?:number|null };
 export type ActivityReceipt = { activity_attempt:ActivityAttempt; new_achievements:Array<Record<string,unknown>>; server_time:string; voice_retry?:true };
@@ -17,19 +17,23 @@ function unique(v: string[]) { if (new Set(v).size !== v.length) throw invalid()
 function entries(v: unknown, min = 2, max = 12): Array<{id: string; text: string}> {
   const rows = list(v,min,max).map(x => ({id:id(x?.id),text:activityText(x?.text,500)})); unique(rows.map(x=>x.id)); return rows;
 }
-export function validateActivities(raw: unknown): Activity[] {
+export function validateActivities(raw: unknown, publishing = false): Activity[] {
   const modes = new Set<string>(), ids = new Set<string>();
   return list(raw,0,MODES.length).map(a => {
     if (!a || !MODES.includes(a.mode) || modes.has(a.mode) || ids.has(a.id)) throw invalid();
     modes.add(a.mode); ids.add(a.id);
+    const historicallyPractice = a.mode === 'flashcard' || a.mode === 'typing';
+    const scored = historicallyPractice && a.scored === true;
+    if (publishing && historicallyPractice && !scored)
+      throw new AppError(400, 'activity_invalid', 'Ihanda ang tamang sagot sa bawat gawain bago ilathala ang Balik-salita o Buo-pangungusap.');
     const itemIds = new Set<string>();
     const items = list(a.items).map(i => {
       const item: ActivityItem = {id:id(i?.id),prompt:activityText(i?.prompt,1000),explanation:activityText(i?.explanation,1500)};
       if (itemIds.has(item.id)) throw invalid(); itemIds.add(item.id);
       switch (a.mode as ActivityMode) {
         case 'multiple_choice': case 'story': case 'time_attack':
-          item.choices = list(i.choices,3,3).map(x=>activityText(x,300)); unique(item.choices);
-          if (!Number.isInteger(i.solution) || i.solution<0 || i.solution>=3) throw invalid(); item.solution=i.solution;
+          item.choices = list(i.choices,3,5).map(x=>activityText(x,300)); unique(item.choices);
+          if (!Number.isInteger(i.solution) || i.solution<0 || i.solution>=item.choices.length) throw invalid(); item.solution=i.solution;
           if (a.mode==='story') item.passage=activityText(i.passage,8000);
           break;
         case 'matching': case 'drag_match': {
@@ -45,11 +49,25 @@ export function validateActivities(raw: unknown): Activity[] {
           }
           break;
         }
-        case 'flashcard': item.meaning=activityText(i.meaning,1500); item.example=activityText(i.example,1500); break;
+        case 'flashcard':
+          item.example=activityText(i.example,1500);
+          if (scored) {
+            item.choices=list(i.choices,3,5).map(x=>activityText(x,300));
+            unique(item.choices.map(normalizeWritten));
+            if (!Number.isInteger(i.solution) || i.solution<0 || i.solution>=item.choices.length) throw invalid();
+            item.solution=i.solution;
+          } else item.meaning=activityText(i.meaning,1500);
+          break;
         case 'typing': {
           item.tokens=entries(i.tokens,2,24); item.example=activityText(i.example,1500);
-          item.solution=list(i.solution,item.tokens.length,item.tokens.length).map(id); unique(item.solution);
-          if (!item.solution.every((x:string)=>item.tokens.some((t:any)=>t.id===x))) throw invalid();
+          const orders = (scored ? list(i.solution,1,10) : [i.solution]).map(order => {
+            const tokens = list(order,item.tokens.length,item.tokens.length).map(id);
+            unique(tokens);
+            if (!tokens.every(token=>item.tokens.some((t:any)=>t.id===token))) throw invalid();
+            return tokens;
+          });
+          unique(orders.map(order=>order.join(',')));
+          item.solution = scored ? orders : orders[0];
           break;
         }
         case 'typed_answer': case 'spoken_answer':
@@ -58,7 +76,7 @@ export function validateActivities(raw: unknown): Activity[] {
       }
       return item;
     });
-    return {id:id(a.id),mode:a.mode,title:activityText(a.title,160),instructions:activityText(a.instructions,1500),items};
+    return {id:id(a.id),mode:a.mode,title:activityText(a.title,160),instructions:activityText(a.instructions,1500),items,...(scored ? {scored:true as const} : {})};
   });
 }
 // NFC retains Filipino letters/accents. Punctuation and diacritics are significant.
@@ -87,7 +105,7 @@ function nearVoiceWord(answer: string, expected: string): boolean {
   return differences.length === 2 && right === left + 1 && a[left] === b[right] && a[right] === b[left];
 }
 
-export function evaluateActivity(a: Activity, index: number, response: unknown, inputMethod?: unknown) {
+export function evaluateActivity(a: Activity, index: number, response: unknown, inputMethod?: unknown, kind: ActivityAttempt['kind'] = 'assessment') {
   if (inputMethod !== undefined && (inputMethod !== 'voice' || (a.mode !== 'typed_answer' && a.mode !== 'spoken_answer'))) throw invalid();
   const i=a.items[index]; if (!i) throw invalid();
   const base:any={item_id:i.id,response,explanation:i.explanation};
@@ -105,12 +123,20 @@ export function evaluateActivity(a: Activity, index: number, response: unknown, 
       return {...base,correct:verdicts.every((x:any)=>x.correct),correct_count:verdicts.filter((x:any)=>x.correct).length,total:verdicts.length,verdicts};
     }
     case 'flashcard':
+      if (a.scored && kind === 'assessment') {
+        if (!Number.isInteger(response) || Number(response)<0 || Number(response)>=i.choices.length) throw invalid();
+        return {...base,correct:response===i.solution,solution:i.solution,meaning:i.choices[i.solution],example:i.example};
+      }
       if (response!=='known' && response!=='review') throw invalid();
-      return {...base,meaning:i.meaning,example:i.example,rating:response};
+      return {...base,meaning:a.scored ? i.choices[i.solution] : i.meaning,example:i.example,rating:response};
     case 'typing': {
       const tokens=list(response,i.tokens.length,i.tokens.length).map(id); unique(tokens);
       if (!tokens.every(x=>i.tokens.some((t:any)=>t.id===x))) throw invalid();
-      return {...base,example:i.example,practice:true};
+      if (!a.scored || kind === 'practice') return {...base,example:i.example,practice:true};
+      const words = (order: string[]) => normalizeWritten(order.map(token => i.tokens.find((t:any) => t.id === token).text).join(' '));
+      const accepted = [...new Set<string>(i.solution.map((order: string[]) =>
+        order.map(token => i.tokens.find((t:any) => t.id === token).text).join(' ')))];
+      return {...base,correct:i.solution.some((order: string[]) => words(order) === words(tokens)),accepted,example:i.example};
     }
     case 'typed_answer': case 'spoken_answer': {
       const answer=activityText(response,300);

@@ -1210,7 +1210,13 @@ func show_class_code() -> void:
 	input.text = draft.code
 	input.focus_exited.connect(func():
 		input.text = _normalize_class_code(input.text))
-	input.text_changed.connect(func(_text): preview_class = {})
+	input.text_changed.connect(func(value: String):
+		preview_class = {}
+		var uppercase := value.to_upper()
+		if uppercase != value:
+			var caret := value.left(input.caret_column).to_upper().length()
+			input.text = uppercase
+			input.caret_column = caret)
 	_student_hint("6 na letra o numero. Iba ito sa username.", input)
 	input.text_submitted.connect(func(_value): _lookup_class())
 	_student_action("Hanapin ang klase", _lookup_class, StudentEntryButton.FORWARD)

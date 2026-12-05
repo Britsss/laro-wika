@@ -161,15 +161,9 @@ func run() -> void:
 		await settle()
 		match a.mode:
 			"flashcard":
-				var motion := root.get_node("Motion")
-				var original: bool = motion.reduced()
-				motion.set_reduced(true, false)
-				press("Buksan ang kahulugan")
-				check(ws.activity_ui.reveal, "flashcard reveals before rating")
-				await capture("flashcard-revealed")
-				check(board_control("review").is_visible_in_tree(), "revealed card can be marked for review with reduced motion")
-				motion.set_reduced(original, false)
-				ws.activity_ui.response = "review"
+				check(ws.activity_ui.record.kind == "assessment" and not ws.activity_ui.reveal, "Balik-salita starts with a scored choice")
+				press(str(item.choices[int(item.solution)]))
+				check(ws.activity_ui.response == item.solution, "Balik-salita selects the meaning")
 			"typed_answer":
 				var session: Node = ws.read_aloud
 				session.adapter.queue_free()
@@ -223,23 +217,24 @@ func run() -> void:
 				await capture("arranged-" + a.mode)
 				check(ws.shell.scroll.get_global_rect().encloses(board_control("submit").get_global_rect()), "board reveals the focused submit control")
 			"typing":
-				var first: String = item.solution[0]
+				var order: Array = item.solution[0]
+				var first: String = order[0]
 				tap_board("word:" + first)
 				tap_board("placed:" + first)
 				check(ws.activity_ui.tiles.is_empty() and board_control("submit").disabled, "placed tile can return to the word bank")
 				tap_board("word:" + first)
 				tap_board("reset")
 				check(ws.activity_ui.response == null and not ws.dirty, "reset removes the sentence draft")
-				for token_id in item.solution:
+				for token_id in order:
 					tap_board("word:" + str(token_id))
-				check(ws.activity_ui.response == item.solution and not board_control("submit").disabled, "sentence tiles preserve order by ID")
-				var second: String = item.solution[1]
+				check(ws.activity_ui.response == order and not board_control("submit").disabled, "sentence tiles preserve order by ID")
+				var second: String = order[1]
 				await drop_on("placed:" + second, "placed:" + first)
 				check(ws.activity_ui.tiles.slice(0, 2) == [second, first], "drop inserts before a placed word")
 				await drop_on("placed:" + first, "placed:" + second)
-				check(ws.activity_ui.response == item.solution, "reordering restores the original IDs")
+				check(ws.activity_ui.response == order, "reordering restores the original IDs")
 				await drop_on("placed:" + first, "placed:" + first)
-				check(ws.activity_ui.response == item.solution, "dropping on the same tile preserves order")
+				check(ws.activity_ui.response == order, "dropping on the same tile preserves order")
 				await capture("arranged-typing")
 				check(ws.shell.scroll.get_global_rect().encloses(board_control("submit").get_global_rect()), "sentence board reveals the focused submit control")
 			_:
@@ -271,10 +266,7 @@ func run() -> void:
 		await settle()
 		await dismiss_badge()
 		await capture("result-"+a.mode)
-		if a.mode in ["flashcard","typing"]:
-			check(ws.activity_ui.record.score == null,"practice is ungraded "+a.mode)
-		else:
-			check(ws.activity_ui.record.kind == "assessment","first assessment retained "+a.mode)
+		check(ws.activity_ui.record.kind == "assessment" and ws.activity_ui.record.score != null, "first assessment retained "+a.mode)
 		for size in [Vector2i(320,500),Vector2i(480,854),Vector2i(720,1280),Vector2i(1200,800)]:
 			DisplayServer.window_set_size(size)
 			ws.render()
@@ -284,6 +276,19 @@ func run() -> void:
 		if a.mode == "time_attack":
 			await ws.activity_ui.start(true)
 			check(ws.activity_ui.record.kind == "practice" and ws.activity_ui.timer_bar == null, "untimed replay omits countdown")
+		if a.mode == "flashcard":
+			await ws.activity_ui.start(true)
+			var motion := root.get_node("Motion")
+			var original: bool = motion.reduced()
+			motion.set_reduced(true, false)
+			press("Buksan ang kahulugan")
+			check(ws.activity_ui.reveal, "flashcard practice reveals before rating")
+			await capture("flashcard-revealed")
+			check(board_control("review").is_visible_in_tree(), "revealed practice card can be marked for review")
+			motion.set_reduced(original, false)
+			ws.activity_ui.response = "review"
+			await ws.activity_ui.submit()
+			check(ws.activity_ui.record.kind == "practice" and ws.activity_ui.record.score == null, "Balik-salita replay has no grade")
 	await ws.refresh()
 	var legacy: Dictionary = ws.data.lessons.filter(func(x): return x.id == "55555555-5555-4555-8555-555555555555")[0]
 	await ws.write({"action":"reading","lesson_id":legacy.id,"page":1,"complete":true})
@@ -317,7 +322,8 @@ func run() -> void:
 	ws.render()
 	await capture("teacher-report")
 	var row: Dictionary = ws.report.students.filter(func(x): return x.username == username)[0]
-	check(row.activity_attempts.filter(func(attempt): return attempt.complete).size() == 8, "teacher sees all eight confirmed activities")
+	check(row.activity_attempts.filter(func(attempt): return attempt.complete and attempt.kind == "assessment").size() == 8, "teacher sees all eight first assessments")
+	check(row.activity_attempts.any(func(attempt): return attempt.complete and attempt.kind == "practice" and attempt.mode == "flashcard"), "teacher sees Balik-salita practice separately")
 	var row_name: String = ws._report_student_name(row)
 	var detail_button: Button
 	for target in ws.target_buttons:

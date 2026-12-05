@@ -36,6 +36,21 @@ test('typed content validates all modes, one per type, IDs, board integrity and 
  assert.throws(()=>validateLesson({...content,description:'x'.repeat(59000)}));
  assert.equal(normalizeWritten('  MGA\tBATA  '),'mga bata');assert.notEqual(normalizeWritten('pino'),normalizeWritten('piño'));
 });
+test('choice-based games validate three to five choices and a valid answer index', () => {
+ const activity = activities.find(a => a.mode === 'multiple_choice')!;
+ const item = activity.items[0];
+ const choices = ['Isa', 'Dalawa', 'Tatlo', 'Apat', 'Lima'];
+ const validate = (values: string[], solution: number) => validateActivities([
+  {...activity, items: [{...item, choices: values, solution}]},
+ ]);
+ for (const count of [3, 4, 5]) assert.equal(validate(choices.slice(0, count), count - 1)[0].items[0].solution, count - 1);
+ assert.throws(() => validate(choices.slice(0, 2), 1));
+ assert.throws(() => validate([...choices, 'Anim'], 5));
+ assert.throws(() => validate([...choices.slice(0, 4), ' '], 4));
+ assert.throws(() => validate([...choices.slice(0, 4), ' Isa '], 4));
+ for (const solution of [-1, 1.5, 5]) assert.throws(() => validate(choices, solution));
+ assert.throws(() => validate(choices.slice(0, 3), 4));
+});
 test('publication atomically strips all mode keys; draft and SQL key grants stay private',async()=>{
  await call(f.teacherToken,op('save_draft',{version:0,content}));
  const publish=op('publish',{version:1});await call(f.teacherToken,publish);await call(f.teacherToken,publish);
@@ -49,22 +64,43 @@ test('publication atomically strips all mode keys; draft and SQL key grants stay
  await call(token,op('reading',{page:0,complete:true}));
 });
 test('each mode commits server feedback, protects the first result, and reconciles lost replies',async()=>{
+ const awardsByMode: Record<string, string[]> = {
+  multiple_choice: ['activity_1'], matching: ['matching_1'], flashcard: ['flashcard_1', 'variety_3'],
+  story: ['story_1'], time_attack: ['timed_1', 'variety_5'], typing: ['sentence_1'],
+  typed_answer: ['variety_7', 'written_1'], spoken_answer: ['spoken_1'],
+ };
  for(const a of activities){
-  const initial=await student('start_activity',a);const attempt=initial.activity_attempt;
-  const item=a.items[0]; const response=a.mode==='flashcard'?'review':(a.mode==='typed_answer'||a.mode==='spoken_answer')?' HINUHA ':item.solution;
+  await assert.rejects(()=>student('start_activity',a,{practice:true}),{code:'not_allowed'});
+  const starts=await Promise.all([student('start_activity',a),student('start_activity',a)]);
+  const attempt=starts[0].activity_attempt;
+  assert.equal(starts[1].activity_attempt.id,attempt.id);
+  const item=a.items[0]; const response=a.mode==='typing'?item.solution[1]:(a.mode==='typed_answer'||a.mode==='spoken_answer')?' HINUHA ':item.solution;
   const payload=op('submit_activity',{activity_id:a.id,attempt_id:attempt.id,index:0,response});
   const result=await call(token,payload);
+  assert.deepEqual(result.new_achievements.map((award: any) => award.achievement_id),
+    awardsByMode[a.mode] ?? []);
   assert.deepEqual(await call(token,payload),result);
   assert.equal(result.activity_attempt.complete,true,a.mode);
-  assert.equal(result.activity_attempt.kind,['flashcard','typing'].includes(a.mode)?'practice':'assessment');
-  assert.equal(result.activity_attempt.score,['flashcard','typing'].includes(a.mode)?null:['matching','drag_match'].includes(a.mode)?item.left.length:1);
+  assert.equal(result.activity_attempt.kind,'assessment');
+  assert.equal(result.activity_attempt.score,['matching','drag_match'].includes(a.mode)?item.left.length:1);
   assert.ok(result.activity_attempt.answers[0].explanation);
   await assert.rejects(()=>student('submit_activity',a,{attempt_id:attempt.id,index:0,response}));
   assert.deepEqual((await call(token,{action:'operation_status',operation_id:payload.operation_id})).result,result);
   assert.equal((await call(f.otherToken,{action:'operation_status',operation_id:payload.operation_id})).confirmed,false);
+  const replay=(await student('start_activity',a,{practice:true})).activity_attempt;
+  assert.equal(replay.kind,'practice');
+  assert.notEqual(replay.id,attempt.id);
+  const played=await student('submit_activity',a,{attempt_id:replay.id,index:0,response:a.mode==='flashcard'?'review':response});
+  assert.equal(played.activity_attempt.score,null);
+  assert.deepEqual(played.new_achievements,[]);
+  if (a.mode==='flashcard') assert.equal(played.activity_attempt.answers[0].meaning,item.choices[item.solution]);
+  assert.deepEqual((await student('start_activity',a)).activity_attempt,result.activity_attempt);
  }
  const report=await call(f.teacherToken,{action:'report',lesson_id:lessonId});
- assert.equal(report.students[0].activity_attempts.length,9);
+ assert.equal(report.students[0].activity_attempts.filter((attempt: any)=>attempt.kind==='assessment').length,9);
+ assert.equal(report.students[0].activity_attempts.filter((attempt: any)=>attempt.kind==='practice').length,9);
+ assert.deepEqual(report.students[0].achievements.map((award: any) => award.achievement_id).sort(),
+  ['reading_1', ...Object.values(awardsByMode).flat()].sort());
  assert.equal((await call(f.teacherToken,{action:'report',lesson_id:lessonId,mode:'spoken_answer',completion:'complete'})).students.length,1);
  assert.equal((await f.services.store.many('lw_attempts',{student_id:studentId})).length,1,'only Pili-salita bridges the original badge contract');
 });
@@ -103,6 +139,39 @@ test('timed challenge pauses/resumes server time and records timeout without a f
  await c('resume_activity');await assert.rejects(()=>c('submit_activity',{index:0,response:null}));
  await f.db.query("update public.lw_activity_attempts set deadline=clock_timestamp()-interval '1 second' where id=$1",[attempt.id]);
  const timeout=await c('submit_activity',{index:0,response:0});assert.equal(timeout.activity_attempt.score,0);assert.equal(timeout.activity_attempt.answers[0].timeout,true);assert.equal(timeout.activity_attempt.answers[0].response,null);
+ assert.deepEqual(timeout.new_achievements, []);
+ assert.equal((await call(token, {action:'workspace'})).achievement_counts.timed, 1);
+});
+test('standalone choice games save, publish and grade mixed choice counts', async () => {
+ const choices = ['Isa', 'Dalawa', 'Tatlo', 'Apat', 'Lima'];
+ for (const mode of ['multiple_choice', 'story', 'time_attack']) {
+  const template = activities.find(a => a.mode === mode)!;
+  const game = {...template, items: [3, 4, 5].map(count => ({
+   ...template.items[0], id: `item-${count}`, choices: choices.slice(0, count), solution: count - 1,
+  }))};
+  const lid = crypto.randomUUID();
+  const c = (actor: string, action: string, extra = {}) => call(actor, {...op(action, extra), lesson_id: lid, activity_id: game.id});
+  const saved = await c(f.teacherToken, 'save_draft', {version: 0, content: {
+   title: game.title, description: '', kind: 'game', pages: [], glossary: [], questions: [], schema_version: 2, activities: [game],
+  }});
+  assert.deepEqual(saved.draft.content.activities, [game]);
+  const reopened = (await c(f.teacherToken, 'workspace')).drafts.find((draft: any) => draft.id === lid);
+  assert.deepEqual(reopened.content.activities, [game]);
+  await c(f.teacherToken, 'publish', {version: 1});
+  const published = (await c(token, 'workspace')).lessons.find((lesson: any) => lesson.id === lid).content.activities[0];
+  assert.deepEqual(published.items.map((item: any) => item.choices), game.items.map(item => item.choices));
+  assert.ok(published.items.every((item: any) => item.solution === undefined));
+  const attempt = (await c(token, 'start_activity')).activity_attempt;
+  for (const [index, item] of game.items.entries()) {
+   const submit = (response: number) => c(token, 'submit_activity', {attempt_id: attempt.id, index, response});
+   await assert.rejects(() => submit(item.choices.length), /Suriin ang uri/);
+   const result = (await submit(item.solution)).activity_attempt;
+   assert.equal(result.answers[index].correct, true);
+   assert.equal(result.answers[index].solution, item.solution);
+   if (index < game.items.length - 1) await c(token, 'advance_activity', {attempt_id: attempt.id});
+   else assert.equal(result.score, 3);
+  }
+ }
 });
 test('concurrent submissions commit one response and preserve individual board feedback',async()=>{
  const a=activities[1];const attempt=(await student('start_activity',a,{practice:true})).activity_attempt;
@@ -134,6 +203,7 @@ test('legacy Pili-salita replay adapts privately and never changes its historica
  const publicLesson=(await c(token,'workspace')).lessons.find((x:any)=>x.id===lid);assert.equal(publicLesson.content.activities,undefined);
 });
 test('class archive preserves reports, blocks writes and requires new student login after reactivation',async()=>{
+ const before = (await call(token, {action: 'workspace'})).lessons.map((lesson: any) => lesson.id);
  const payload={action:'archive_class',class_id:classId,operation_id:crypto.randomUUID()};
  await assert.rejects(()=>accountAction(f.services,f.otherToken,payload));
  await accountAction(f.services,f.teacherToken,payload);await accountAction(f.services,f.teacherToken,payload);
@@ -146,7 +216,7 @@ test('class archive preserves reports, blocks writes and requires new student lo
  await assert.rejects(()=>call(token,{action:'workspace'}));
  const user=f.users.get(''+(await f.services.store.one('lw_students',{id:studentId}))!.id+'@students.larowika.invalid')!;
  const login=await studentAction(f.services,'',{action:'login',username:'eight.games',password:user.password},'127.0.0.1');token=login.session.access_token;
- assert.equal((await call(token,{action:'workspace'})).lessons.length,4);
+ assert.deepEqual((await call(token,{action:'workspace'})).lessons.map((lesson: any) => lesson.id), before);
 });
 test('deactivate/reactivate revokes sessions, retains onboarding and rejects ambiguous roster states',async()=>{
  const c=(action:string,extra={})=>accountAction(f.services,f.teacherToken,{action,class_id:classId,student_id:studentId,operation_id:crypto.randomUUID(),...extra});
@@ -166,7 +236,7 @@ test('unreviewed curriculum drafts cannot be copied into classroom lessons',asyn
  for (const entry of STARTER_LESSONS) {
    assert.equal(entry.grade, 6);
    assert.equal(entry.status, 'awaiting_teacher_review');
-   validateLesson(entry.content, true);
+   validateLesson(entry.content, true, true);
    await assert.rejects(
      () => call(f.teacherToken, op('copy_starter', { starter_id: entry.id, lesson_id: crypto.randomUUID() })),
      { code: 'starter_unavailable' },

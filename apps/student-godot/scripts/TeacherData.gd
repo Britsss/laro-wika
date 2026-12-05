@@ -69,7 +69,7 @@ func invalidate(class_id := "", include_classes := false) -> void:
 		if payload.get("class_id", "") == class_id or include_classes and payload.action == "classes":
 			entries[id].time = -FRESH_MS
 
-func patch(payload: Dictionary, result: Dictionary, class_id: String) -> void:
+func patch(result: Dictionary, class_id: String) -> void:
 	if result.has("class"):
 		for item in entries.values():
 			if item.payload.action == "classes":
@@ -81,17 +81,18 @@ func patch(payload: Dictionary, result: Dictionary, class_id: String) -> void:
 						found = true
 				if not found:
 					values.append(result.class.duplicate(true))
-	if payload.get("action", "") == "save_draft" and result.has("draft"):
+	if result.has("draft"):
 		for item in entries.values():
 			if item.payload.action == "workspace" and item.payload.class_id == class_id:
-				var drafts: Array = item.value.get("drafts", [])
-				var found := false
-				for i in drafts.size():
-					if drafts[i].id == result.draft.id:
-						drafts[i] = result.draft.duplicate(true)
-						found = true
-				if not found:
-					drafts.append(result.draft.duplicate(true))
+				update_draft(item.value, result.draft)
+
+func update_draft(workspace: Dictionary, draft: Dictionary) -> void:
+	var drafts: Array = workspace.get_or_add("drafts", [])
+	for i in drafts.size():
+		if drafts[i].id == draft.id:
+			drafts[i] = draft.duplicate(true)
+			return
+	drafts.append(draft.duplicate(true))
 
 func clear() -> void:
 	revision += 1

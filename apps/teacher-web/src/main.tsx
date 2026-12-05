@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { api, ApiError, configured, fixtureMode, signIn, signOut } from './api.ts';
+import { api, ApiError, authStorageKey, configured, fixtureMode, getAccessToken, signIn, signOut } from './api.ts';
 import { credentialsCsv, parseRoster } from './roster.ts';
 import type { Batch, ClassRecord, RosterRow, RowIssue, Student } from '../../../supabase/functions/_shared/contracts.ts';
 import csvTemplate from '../templates/student-roster.csv?url&inline';
@@ -10,8 +10,14 @@ import './style.css';
 type Credential = { username: string; temporary_password: string };
 type ImportHistory = Pick<Batch, 'id' | 'state'> & { created_at: string };
 
+function storedUserId(value: string | null): string | undefined {
+  try { return value ? JSON.parse(value)?.user?.id : undefined; }
+  catch { return undefined; }
+}
+
 function App() {
   const [teacher, setTeacher] = useState<{ id: string; display_name: string } | null>(null);
+  const [restoring, setRestoring] = useState(configured);
   const [email, setEmail] = useState(''), [password, setPassword] = useState('');
   const [classes, setClasses] = useState<ClassRecord[]>([]), [classId, setClassId] = useState('');
   const [newClass, setNewClass] = useState(''), [students, setStudents] = useState<Student[]>([]);
@@ -53,7 +59,10 @@ function App() {
     running.current = true;
     setBusy(label); setMessage('');
     try { await work(); } catch (error) {
-      if (error instanceof ApiError && error.status === 401) { clearPrivate(); await signOut(); }
+      if (error instanceof ApiError && error.status === 401) {
+        clearPrivate();
+        await signOut().catch(() => {});
+      }
       setMessage(error instanceof Error ? error.message : 'This request could not be confirmed.');
     } finally {
       running.current = false;
@@ -69,14 +78,26 @@ function App() {
     setStudents(roster.students);
     setHistory(previous.batches.sort((a, b) => b.created_at.localeCompare(a.created_at)));
   }
+  async function loadWorkspace() {
+    const me = await api({ action: 'me' }).catch(error => {
+      if (error instanceof ApiError && error.status === 403) {
+        throw new ApiError('teacher_required', 'Use an active teacher account for this workspace.', 401);
+      }
+      throw error;
+    });
+    if (me.role !== 'teacher') {
+      throw new ApiError('teacher_required', 'Use your teacher account for this workspace.', 401);
+    }
+    const data = await api<{ classes: ClassRecord[] }>({ action: 'classes' });
+    await switchClass(data.classes[0]?.id ?? '');
+    setTeacher(me.profile);
+    setClasses(data.classes);
+  }
   async function login(event: React.FormEvent) {
     event.preventDefault(); await run('Signing in', async () => {
-      await signIn(email, password); setPassword('');
-      const me = await api({ action: 'me' });
-      if (me.role !== 'teacher') { await signOut(); throw new Error('Use your teacher account for this workspace.'); }
-      const data = await api<{ classes: ClassRecord[] }>({ action: 'classes' });
-      setTeacher(me.profile); setClasses(data.classes);
-      await switchClass(data.classes[0]?.id ?? '');
+      await signIn(email, password);
+      setPassword('');
+      await loadWorkspace();
     });
   }
   async function loadFile(file?: File) {
@@ -165,6 +186,20 @@ function App() {
     setCredentials([]); setResetStudent(null);
     await refresh(id);
   }
+  useEffect(() => {
+    if (!configured) return;
+    function syncBrowserSession(event: StorageEvent) {
+      // Refreshes rotate the tokens without changing the signed-in user.
+      if (event.key === null || (event.key === authStorageKey && storedUserId(event.oldValue) !== storedUserId(event.newValue))) {
+        location.reload();
+      }
+    }
+    window.addEventListener('storage', syncBrowserSession);
+    void run('Restoring session', async () => {
+      if (await getAccessToken()) await loadWorkspace();
+    }).finally(() => setRestoring(false));
+    return () => window.removeEventListener('storage', syncBrowserSession);
+  }, []);
   return <div className={`workspace${fixtureMode ? ' fixture-mode' : ''}`}>
     {fixtureMode && <div className="fixture">Local fixture · fictional accounts only · no hosted Supabase connection</div>}
     <main>
@@ -172,9 +207,9 @@ function App() {
         <div className="brand"><img className="brand-logo" src={teacher ? '/brand/classroom.webp' : '/brand/logo.png'} alt=""/>
           <div><span>{teacher ? 'Klase · Laro’t Wika' : 'Laro’t Wika'}</span><h1>{teacher ? 'Student accounts' : 'Teacher portal'}</h1></div>
         </div>
-        {teacher && <div className="account-tools"><span>{teacher.display_name}</span><button className="secondary" disabled={!!busy || !!credentials.length} onClick={() => void run('Signing out', async () => { clearPrivate(); await signOut(); })}>Sign out</button></div>}
+        {teacher && <div className="account-tools"><span>{teacher.display_name}</span><button className="secondary" disabled={!!busy || !!credentials.length} onClick={() => void run('Signing out', async () => { await signOut(); clearPrivate(); })}>Sign out</button></div>}
       </header>
-      {!teacher ? <section className="login-layout">
+      {restoring ? null : !teacher ? <section className="login-layout">
         <div className="welcome-art"><img src="/brand/courtyard.webp" alt=""/></div>
         <form className="paper login" onSubmit={login}><h2>Teacher sign-in</h2><p>Use the teacher account you use in the app to create student accounts.</p>
           {!configured && <div className="notice">Sign-in is temporarily unavailable. Please contact the project administrator.</div>}

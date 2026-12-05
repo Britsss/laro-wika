@@ -182,6 +182,12 @@ func run() -> void:
 	games.loading = false
 	games.selected_class = backend.classroom
 	for a in content.activities:
+		if a.mode == "time_attack":
+			var blocked: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"operation_id":uuid()})
+			check(blocked.get("error", {}).get("code") == "timed_online_required", "first timed assessment requires a connection")
+			var early: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"practice":true,"operation_id":uuid()})
+			check(early.get("error", {}).get("code") == "not_ready", "timed replay requires a recorded result")
+			continue
 		var started := queue(store, "start_activity", {"activity_id":a.id,"practice":false})
 		var attempt_id: String = started.activity_attempt.id
 		var queued_count: int = store.pending_count()
@@ -194,12 +200,9 @@ func run() -> void:
 		games.route = "activity_play"
 		games.render()
 		check(not games.activity_ui.record.is_empty(), "offline " + a.mode + " play screen renders")
-		if a.mode == "time_attack":
-			check(started.activity_attempt.kind == "practice", "offline Time Attack is practice")
-			check(is_instance_valid(games.activity_ui.timer_bar) and games.activity_ui.timer_bar.value > 0, "offline practice displays the local countdown")
 		for index in range(a.items.size()):
 			var item: Dictionary = a.items[index]
-			var response: Variant = item.get("solution", "review" if a.mode == "flashcard" else item.get("accepted", [""])[0])
+			var response: Variant = item.solution[0] if a.mode == "typing" else item.get("solution", item.get("accepted", [""])[0])
 			var answered := queue(store, "submit_activity", {"activity_id":a.id,"attempt_id":attempt_id,"index":index,"response":response})
 			check(answered.activity_attempt.score == null and not answered.activity_attempt.answers[index].has("correct"), "offline " + a.mode + " does not invent a score")
 			var duplicate: Dictionary = store.queue_write({"action":"submit_activity","lesson_id":lesson_id,"activity_id":a.id,"attempt_id":attempt_id,"index":index,"response":response,"operation_id":uuid()})
@@ -209,6 +212,8 @@ func run() -> void:
 		games.activity_ui.accept({"activity_attempt":store.find_record(store.view(), "activity_attempts", lesson_id, a.id),"server_time":""})
 		games.route = "activity_result"
 		games.render()
+		var early: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"practice":true,"operation_id":uuid()})
+		check(early.get("error", {}).get("code") == "not_ready", "pending result does not unlock practice " + a.mode)
 	games.data = store.view()
 	games.route = "progress"
 	games.render()
@@ -230,7 +235,7 @@ func run() -> void:
 	var reopened = load("res://scripts/OfflineLearning.gd").new()
 	reopened.open(vault, backend.base_url, backend.user_id)
 	reopened.offline = true
-	check(reopened.pending_count() == count and reopened.view().activity_attempts.size() == 8, "force-close restores all work")
+	check(reopened.pending_count() == count and reopened.view().activity_attempts.size() == 7, "force-close restores all work")
 	var fresh := DisconnectedBackend.new()
 	root.add_child(fresh)
 	fresh.set_process(false)
@@ -249,17 +254,17 @@ func run() -> void:
 	var recovered: Dictionary = await reopened.synchronize(send)
 	if reopened.pending_count() > 0:
 		print("OFFLINE_PENDING=", reopened.state.queue.map(func(e): return {"action":e.body.action,"activity_id":e.body.get("activity_id", ""),"conflict":e.get("conflict",false)}), " CONFLICTS=", reopened.state.conflicts)
-	check(not recovered.has("error") and reopened.pending_count() == 0, "receipt recovery uploads all eight modes")
+	check(not recovered.has("error") and reopened.pending_count() == 0, "receipt recovery uploads all offline assessments")
 	check(calls.filter(func(c): return c.action == "start_activity" and c.operation_id == frozen.operation_id).size() == 1, "lost start is not created twice")
 	data = await reopened.refresh(send)
-	check(data.activity_attempts.filter(func(r): return r.lesson_id == lesson_id and r.complete).size() == 8, "all eight completed on server")
-	check(data._confirmed_rewards.xp == 90 and data._confirmed_rewards.stars >= 6, "sync grants distinct reading and assessment rewards")
+	check(data.activity_attempts.filter(func(r): return r.lesson_id == lesson_id and r.complete).size() == 7, "all offline assessments completed on server")
+	check(data._confirmed_rewards.xp == 110 and data._confirmed_rewards.stars >= 6, "sync grants distinct reading and assessment rewards")
 	check(reopened.view()._confirmed_rewards == data._confirmed_rewards, "reopening the result cannot duplicate rewards")
 	for record in data.activity_attempts:
 		if record.lesson_id == lesson_id:
 			check(record.score == null if record.kind == "practice" else record.score != null, "server confirms " + record.mode + " grading policy")
 	var report: Dictionary = await backend._request("/functions/v1/learning-api", {"action":"report","class_id":cid,"lesson_id":lesson_id}, true, teacher_token)
-	check(report.students.any(func(s): return s.activity_attempts.size() == 8), "teacher receives synced records")
+	check(report.students.any(func(s): return s.activity_attempts.size() == 7), "teacher receives synced records")
 	check(not (await reopened.synchronize(send)).has("error") and reopened.pending_count() == 0, "repeat sync is a no-op")
 	reopened.offline = true
 	var practice := queue(reopened, "start_activity", {"activity_id":content.activities[1].id,"practice":true})

@@ -15,7 +15,13 @@ export async function applyReportDatesMigration(db: PGlite) {
 export async function applyLessonSequenceMigration(db: PGlite) {
   await db.exec(await readFile(new URL('../supabase/migrations/20261127144852_lesson_sequence.sql', import.meta.url), 'utf8'));
 }
-export async function createFixture(entryMigration = true, achievementsMigration = true, temporaryPasswordMigration = true, reportDatesMigration = true, lessonSequenceMigration = true) {
+export async function applyExpandedBadgesMigration(db: PGlite) {
+  await db.exec(await readFile(new URL('../supabase/migrations/20261203020420_expanded_achievement_badges.sql', import.meta.url), 'utf8'));
+}
+export async function applyAchievementCollectionMigration(db: PGlite) {
+  await db.exec(await readFile(new URL('../supabase/migrations/20261203120000_achievement_collection.sql', import.meta.url), 'utf8'));
+}
+export async function createFixture(entryMigration = true, achievementsMigration = true, temporaryPasswordMigration = true, reportDatesMigration = true, lessonSequenceMigration = true, expandedBadgesMigration = true, achievementCollectionMigration = true) {
   const db = new PGlite();
   await db.exec(`create role anon; create role authenticated; create role service_role bypassrls;
     create schema auth;
@@ -37,11 +43,20 @@ export async function createFixture(entryMigration = true, achievementsMigration
     await db.exec(await readFile(new URL('../supabase/migrations/20261201140241_student_avatars.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261201134709_voice_answer_retry.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261201150721_spoken_answer_retry.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/202612030001_published_lesson_revisions.sql', import.meta.url), 'utf8'));
   }
   if (temporaryPasswordMigration) await db.exec(await readFile(new URL('../supabase/migrations/20261113035138_shorter_temporary_passwords.sql', import.meta.url), 'utf8'));
   if (entryMigration && achievementsMigration && reportDatesMigration) await applyReportDatesMigration(db);
   if (entryMigration && achievementsMigration && lessonSequenceMigration) await applyLessonSequenceMigration(db);
   await db.exec(await readFile(new URL('../supabase/migrations/202611280001_teacher_entry_security.sql', import.meta.url), 'utf8'));
+  if (entryMigration && achievementsMigration && expandedBadgesMigration) await applyExpandedBadgesMigration(db);
+  if (entryMigration && achievementsMigration && lessonSequenceMigration) {
+    await db.exec(await readFile(new URL('../supabase/migrations/20261203030000_lesson_archive.sql', import.meta.url), 'utf8'));
+  }
+  if (entryMigration && achievementsMigration && expandedBadgesMigration) {
+    await db.exec(await readFile(new URL('../supabase/migrations/20261203113203_recorded_game_attempts.sql', import.meta.url), 'utf8'));
+    if (achievementCollectionMigration) await applyAchievementCollectionMigration(db);
+  }
   const where = (filters: RecordData) => {
     const entries = Object.entries(filters);
     return { sql: entries.length ? ' where ' + entries.map(([k, v], i) => `${identifier(k)} is not distinct from $${i + 1}`).join(' and ') : '', values: entries.map(x => x[1]) };
@@ -65,6 +80,7 @@ export async function createFixture(entryMigration = true, achievementsMigration
         if (message.includes('credentials_unavailable')) throw new AppError(409, 'credentials_unavailable', 'Credentials have already been retrieved.');
         if (message.includes('operation_conflict')) throw new AppError(409, 'operation_conflict', 'Operation conflict.');
         if (message === 'lesson_locked') throw new AppError(409, 'lesson_locked', 'Tapusin muna ang pagbasa sa naunang aralin.');
+        if (message === 'lesson_archived') throw new AppError(409, 'lesson_archived', 'Naka-archive ang aralin.');
         if (message.includes('not_owned')) throw new AppError(403, 'not_allowed', 'This class belongs to a different teacher.');
         throw e;
       }

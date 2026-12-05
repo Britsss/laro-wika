@@ -144,6 +144,19 @@ test('Ulat groups topics and dates grade records at Philippine midnight', async 
  const allTime = await report({topic});
  assert.equal(allTime.topic_summaries[0].attempts,2);
  assert.equal(allTime.topic_summaries[0].average,37.5);
+ assert.deepEqual(allTime.class_progress,{total:1,reading:1,graded:1});
+ assert.equal(allTime.learner_list[0].graded_count,2);
+ assert.equal(allTime.learner_list[0].reading_count,1);
+ assert.ok(allTime.milestones.some((row:any)=>row.id==='reading_1' && row.count===1));
+ assert.deepEqual(overview.class_progress,{total:1,reading:0,graded:1});
+ const learner = await report({...period,topic,learner_id:studentId});
+ assert.equal(learner.learner.id,studentId);
+ assert.equal(learner.reading_count,0);
+ assert.equal(learner.milestones.length,0);
+ assert.deepEqual(learner.assessments.map(({lesson_id,mode,score,total}:any)=>({lesson_id,mode,score,total})),
+   [{lesson_id:gameId,mode:'matching',score:0,total:4}]);
+ await assert.rejects(() => report({learner_id:crypto.randomUUID()}),{code:'not_allowed'});
+ await assert.rejects(() => call(f.otherToken,{action:'report',learner_id:studentId}),{code:'not_allowed'});
  const detail = await report({...period,lesson_id:gameId,mode:'matching',student_id:studentId,completion:'complete'});
  assert.equal(detail.students.length,1);
  assert.equal(detail.students[0].activity_attempts.length,3);

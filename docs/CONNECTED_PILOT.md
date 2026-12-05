@@ -58,7 +58,7 @@ Deploy the migration and updated functions together during a pilot maintenance w
 
 ## InfinityFree website replacement
 
-Build locally; InfinityFree serves only static assets while Supabase hosts APIs and Auth. The rebuilt root portal reuses licensed native logo/courtyard/Fredoka assets; font license is bundled under `brand/`. Teacher sessions stay in browser memory and require login after reload.
+Build locally; InfinityFree serves only static assets while Supabase hosts APIs and Auth. The rebuilt root portal reuses licensed native logo/courtyard/Fredoka assets; font license is bundled under `brand/`. The portal restores the Supabase session in the same browser profile and checks teacher access before loading the roster. Signing out ends the browser session.
 
 Before uploading, privately download the current document root, including hidden files, and record its backup location. Do not place that backup or any hosting credentials in a public folder or source control. Preserve unrelated files until reviewed. Enable valid HTTPS for `larotwika.freedev.app`.
 

@@ -28,6 +28,20 @@ try {
   await page.goto('http://127.0.0.1:4180/');
   check(await page.getByText('Local fixture', { exact: false }).isVisible(), 'fixture is explicitly labeled');
   await shot('login-desktop'); await login(); await shot('roster-desktop');
+  const authKey = await page.evaluate(() => Object.keys(localStorage).find(key => key.startsWith('lw-teacher-portal-auth:')));
+  check(authKey, 'teacher sign-in saves a browser session');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Student accounts', exact: true }).waitFor();
+  check(await page.getByText('sample.learner', { exact: true }).isVisible(), 'reload restores the teacher and class roster');
+  await page.evaluate(key => {
+    const session = JSON.parse(localStorage.getItem(key));
+    session.expires_at = Math.floor(Date.now() / 1000) - 60;
+    localStorage.setItem(key, JSON.stringify(session));
+  }, authKey);
+  const refreshed = page.waitForResponse('**/auth/v1/token?grant_type=refresh_token');
+  await page.reload();
+  check((await refreshed).ok(), 'saved session refreshes an expired access token');
+  await page.getByRole('heading', { name: 'Student accounts', exact: true }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '390px layout has no horizontal overflow');
   await shot('roster-phone'); await page.setViewportSize({ width: 1440, height: 1000 });
@@ -153,6 +167,10 @@ try {
   check(await page.locator('.credential-panel code').count() === 2, 'one-time password handoff contains the created accounts');
   const password = await page.locator('.credential-panel tbody tr').filter({ hasText: csvUsername }).locator('code').textContent();
   check(password.length === 12, 'temporary password has exactly 12 characters'); await shot('private-handoff-masked');
+  check(await page.evaluate(secrets => {
+    const values = Object.values(localStorage).concat(Object.values(sessionStorage));
+    return secrets.every(secret => values.every(value => !value.includes(secret)));
+  }, [password, 'FictionalTeacher!2026']), 'teacher and temporary student passwords stay out of browser storage');
   const downloadEvent = page.waitForEvent('download'); await page.getByRole('button', { name: 'Download private CSV' }).click();
   check((await downloadEvent).suggestedFilename() === 'student-temporary-passwords.csv', 'private credential CSV download works');
   await page.getByRole('button', { name: 'I have saved the details · clear view' }).click();
@@ -173,13 +191,31 @@ try {
   await upload.setInputFiles({ name: 'roster.docx', mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', buffer: docxBuffer }); await ready();
   await page.getByRole('button', { name: 'Create 2 student accounts' }).click(); await ready();
   check(await page.getByRole('heading', { name: 'Accounts are ready' }).isVisible(), 'DOCX import provisions accounts through the same server validation');
+  const secondTab = await context.newPage();
+  await secondTab.goto(page.url());
+  await secondTab.getByRole('heading', { name: 'Student accounts', exact: true }).waitFor();
+  check(await secondTab.getByText(csvUsername, { exact: true }).isVisible(), 'a new tab reopens the workspace in the same browser profile');
   await page.getByRole('button', { name: 'Sign out', exact: true }).click(); await ready();
   check(await page.locator('.roster-panel').count() === 0, 'sign-out removes private roster');
-  check(await page.evaluate(() => !localStorage.length && !sessionStorage.length), 'portal stores no credentials or sessions in browser storage');
+  await secondTab.getByRole('heading', { name: 'Teacher sign-in', exact: true }).waitFor();
+  check(await secondTab.locator('.roster-panel').count() === 0, 'sign-out clears the workspace in another open tab');
+  await secondTab.close();
+  await page.reload();
+  await page.getByRole('heading', { name: 'Teacher sign-in', exact: true }).waitFor();
+  check(await page.evaluate(key => localStorage.getItem(key) === null, authKey), 'sign-out removes the saved session after reload');
   await login();
   check(await page.locator('.roster-panel tbody tr').count() >= 5, 're-authentication reloads server-owned class roster');
   await page.setViewportSize({ width: 320, height: 700 }); await shot('roster-320');
   check(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '320px layout has no page overflow');
+  const savedAccessToken = await page.evaluate(key => JSON.parse(localStorage.getItem(key)).access_token, authKey);
+  const revoked = await context.request.post('http://127.0.0.1:4181/auth/v1/logout?scope=local', {
+    headers: { Authorization: `Bearer ${savedAccessToken}` },
+  });
+  check(revoked.ok(), 'fixture revokes the saved session server-side');
+  await page.reload();
+  await page.getByRole('heading', { name: 'Teacher sign-in', exact: true }).waitFor();
+  check(await page.locator('.roster-panel').count() === 0 && await page.evaluate(key => localStorage.getItem(key) === null, authKey),
+    'a revoked saved session returns to sign-in and removes the saved token');
   check(errors.length === 0, 'no browser application errors'); check(external.length === 0, 'no external application requests');
   await writeFile(resolve(output, 'report.json'), JSON.stringify({ checks, errors, external, fixture_only: true }, null, 2));
   console.log(JSON.stringify({ passed: checks.length, errors: errors.length, external_requests: external.length }));

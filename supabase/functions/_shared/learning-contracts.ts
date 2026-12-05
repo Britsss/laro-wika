@@ -6,12 +6,13 @@ export type Vocabulary = { word: string; meaning: string };
 export type ChoiceQuestion = { prompt: string; choices: string[]; correct: number; explanation: string };
 export type LessonContent = { kind?: 'lesson' | 'game'; title: string; description: string; topic?: string; pages: ReadingPage[]; glossary: Vocabulary[]; questions: ChoiceQuestion[]; schema_version?: 2; activities?: Activity[] };
 export type ReadingProgress = { page: number; complete: boolean };
-export type StudentContentEntry = { publication_id: string; schema_version: number; checksum: string; size_bytes: number };
+export type StudentContentEntry = { publication_id: string; lesson_revision: number; schema_version: number; checksum: string; size_bytes: number };
 export type StudentContentManifest = { publications: StudentContentEntry[] };
 export type StudentContentDownload = StudentContentEntry & { payload: string };
-export type AchievementDefinition = { id: string; name: string; category: 'reading' | 'activity'; threshold: number; description: string; sort_order: number };
+type GameAchievementCategory = 'flashcard' | 'timed' | 'story' | 'matching' | 'sentence' | 'written' | 'spoken' | 'variety' | 'lesson_pair';
+export type AchievementDefinition = { id: string; name: string; category: 'reading' | 'activity' | GameAchievementCategory; threshold: number; description: string; sort_order: number };
 export type AchievementAward = { student_id: string; achievement_id: string; awarded_at: string; backfilled: boolean };
-export type AchievementCounts = { reading: number; activity: number };
+export type AchievementCounts = { reading: number; activity: number } & Partial<Record<GameAchievementCategory, number>>;
 export type AchievementReceipt = { new_achievements: AchievementAward[] };
 export type AssessmentReceipt = { id: string; answers: Array<{ choice: number; correct: boolean; explanation: string; correct_choice: number }>; complete: boolean; score: number | null; total: number };
 
@@ -20,7 +21,7 @@ function text(value: unknown, max: number, required = true): string {
   if (typeof value !== 'string' || value.length > max || (required && !value.trim()) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)) throw invalid();
   return value.trim();
 }
-export function validateLesson(raw: any, publishing = false): LessonContent {
+export function validateLesson(raw: any, publishing = false, allowHistoricalPractice = false): LessonContent {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.pages) || raw.pages.length > 20 || !Array.isArray(raw.questions) || raw.questions.length > 20 || !Array.isArray(raw.glossary) || raw.glossary.length > 40) throw invalid();
   const result: LessonContent = {
     title: text(raw.title, 160), description: text(raw.description, 1000, false),
@@ -40,7 +41,7 @@ export function validateLesson(raw: any, publishing = false): LessonContent {
   if (raw.activities !== undefined) {
     if (raw.schema_version !== 2 || result.questions.length) throw invalid();
     result.schema_version = 2;
-    result.activities = validateActivities(raw.activities);
+    result.activities = validateActivities(raw.activities, publishing && !allowHistoricalPractice);
   }
   if (raw.kind !== undefined && raw.kind !== 'lesson' && raw.kind !== 'game') throw invalid();
   if (raw.kind !== undefined) result.kind = raw.kind;

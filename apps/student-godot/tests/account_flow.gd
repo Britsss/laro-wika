@@ -116,12 +116,43 @@ func _run() -> void:
 	app.fields.confirmation.text = "FictionalNew!2026"
 	await app._submit_password()
 	check(app.screen == "class_code", "changed password opens class-code setup for unassigned student")
+	dismiss_notices()
+	await process_frame
+	var code: LineEdit = app.fields.code
+	code.grab_focus()
+	await key_input(KEY_B, 98)
+	check(code.text == "B" and code.caret_column == 1, "class code becomes uppercase as the student types")
+	code.text = "BKAS6"
+	code.caret_column = 1
+	await key_input(KEY_U, 117)
+	check(code.text == "BUKAS6" and code.caret_column == 2, "class code keeps the caret after a middle edit")
+	code.text = "buk as6"
+	code.caret_column = code.text.length()
+	code.text_changed.emit(code.text)
+	check(code.text == "BUK AS6", "a batch edit uppercases the entire class code before submission")
+	await key_input(KEY_ENTER)
+	while app.busy:
+		await process_frame
+	check(app.screen == "class_confirm", "Enter submits the normalized class code")
+	app.show_class_code()
 	app.fields.code.text = "WRONG0"
 	await app._lookup_class()
 	check(app.screen == "class_code" and root.get_node("Notifications").has_modal(), "wrong class code preserves entry screen")
+	dismiss_notices()
+	var find_class: Button
+	for button in app.buttons:
+		if button.has_meta("student_submit"):
+			find_class = button
+			break
+	app.fields.code.text = "ABC"
+	find_class.pressed.emit()
+	check(app.screen == "class_code" and has_field_error("code"), "Find class rejects a code with the wrong length")
+	dismiss_notices()
 	app.fields.code.text = "buk as6"
-	await app._lookup_class()
-	check(app.screen == "class_confirm", "class lookup shows explicit confirmation")
+	find_class.pressed.emit()
+	while app.busy:
+		await process_frame
+	check(app.screen == "class_confirm", "Find class shows explicit confirmation for a valid code")
 	await capture("class-confirm-480")
 	await app._join_class()
 	check(app.screen == "student_home", "confirmed enrollment opens student Home")

@@ -354,7 +354,9 @@ func contextual_checks() -> void:
 	ws.render()
 	await settle()
 	check(notices.current.variant == "milestone" and notices.current.artwork.texture != null and notices.current.artwork.visible, "earned achievement shows its original badge")
-	check(notices.current.artwork.texture.resource_path == "res://assets/workspace/badges/reading_1-earned.png", "specific achievements retain their original artwork")
+	var medal_texture: Texture2D = notices.current.artwork.texture
+	check(medal_texture is AtlasTexture and medal_texture.atlas.resource_path == "res://assets/workspace/badges/milestone-medals.png"
+		and medal_texture.region == Rect2(0, 0, 512, 512), "the first reading award notice uses its redesigned medal")
 	check(notices.current.artwork.modulate.a == 1 and notices.current.description.text == "Unang pagbasa", "reduced motion shows badge and caption immediately")
 	await capture("student-earned-badge")
 	await close_modal()

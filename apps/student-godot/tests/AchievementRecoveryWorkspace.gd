@@ -7,5 +7,5 @@ func request(payload: Dictionary, _accounts := false) -> Dictionary:
 	requests.append(payload.duplicate(true))
 	return replies.pop_front()
 
-func refresh() -> void:
+func refresh(_retry_parked := false) -> void:
 	render()

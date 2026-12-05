@@ -18,6 +18,7 @@ var editor: Dictionary = {}
 var pending: Dictionary = {}
 var achievement_seen: Dictionary = {}
 var achievement_notices: Array = []
+var achievements_earned_only := false
 var page := 0
 var question_index := 0
 var selected_choice := -1
@@ -598,6 +599,8 @@ func request(payload: Dictionary, accounts := false) -> Dictionary:
 		"submit_activity": "Ipinapasa ang iyong sagot.",
 		"save_draft": "Sine-save ang draft.",
 		"publish": "Ibinabahagi ang aralin.",
+		"save_revision": "Sine-save ang mga pagbabago.",
+		"publish_revision": "Inilalathala ang mga pagbabago.",
 		"operation_status": "Sinusuri ang katayuan ng kahilingan.",
 		"update_student_avatar": "Sine-save ang avatar.",
 	}.get(action, "Pinoproseso ang iyong kahilingan.")
@@ -609,7 +612,7 @@ func request(payload: Dictionary, accounts := false) -> Dictionary:
 	if teacher and not result.has("error"):
 		if mutation or payload.get("action", "") == "operation_status" and result.get("confirmed", false):
 			teacher_data.invalidate(class_id, changes_classes or payload.get("action", "") == "operation_status")
-			teacher_data.patch(payload, result, class_id)
+			teacher_data.patch(result.get("result", {}) if action == "operation_status" else result, class_id)
 	if result.has("error"):
 		error_message = str(result.error.get("message", "Hindi makakonekta."))
 	else:
@@ -668,6 +671,8 @@ func refresh(retry_parked := false) -> void:
 		if route in ["overview", "reader", "question", "review", "activity_ready", "activity_play", "activity_result", "activity_cards"] and not lesson.is_empty() and not allow_lesson(lesson):
 			read_aloud.clear()
 			route = "lessons"
+		if not teacher and Backend.offline_enabled():
+			accept_achievements({"new_achievements": Backend.offline_store.take_synced_achievements()})
 		for award in data.get("achievements", []):
 			achievement_seen[award.achievement_id] = true
 	else:
@@ -769,6 +774,15 @@ func navigate(destination: int) -> void:
 	if destination<0 and route == "publish":
 		route = "editor"
 		render()
+		return
+	if teacher and destination < 0 and route == "editor" and editor.get("is_revision", false):
+		await guard(func():
+			for draft in data.get("drafts", []):
+				if draft.id == editor.id:
+					editor = draft.duplicate(true)
+					teacher_ui.open_route("teacher_lesson")
+					return
+			teacher_ui.open_route("lessons"))
 		return
 	if teacher and destination < 0:
 		var returns := {"class_hub":"classes","roster":"class_hub","student_account":"roster","class_settings":"class_hub","class_create":"classes","teacher_lesson":"lessons","teacher_guide":"profile","publication_done":"lessons","account_create":"roster","account_review":"account_create","account_history":"roster"}
@@ -1099,6 +1113,8 @@ func _render_content() -> void:
 				student_ui.workspace_settings()
 		else:
 			show_profile()
+			if not teacher:
+				show_achievement_notices()
 		return
 	if selected_class.is_empty() and _teacher_home():
 		_teacher_onboarding()
@@ -1165,7 +1181,7 @@ func _render_content() -> void:
 		"report_detail": show_report_detail()
 	if game_sync_needed:
 		button("Suriin ang download / Mag-sync muli", retry_sync, true)
-	if not teacher and route in ["overview", "question", "review", "progress", "activity_play", "activity_result"]:
+	if not teacher and route in ["home", "lessons", "games", "overview", "question", "review", "progress", "activity_play", "activity_result", "activity_cards"]:
 		show_achievement_notices()
 	_layout()
 	_set_busy(busy)
@@ -1531,16 +1547,37 @@ func save_draft(review_after := false) -> void:
 	if JSON.stringify(editor.content).to_utf8_buffer().size() > 58000:
 		notify("Masyadong mahaba ang aralin. Hatiin ito sa mas maiikling aralin bago i-save.", "error")
 		return
-	var response := await write({"action":"save_draft","lesson_id":editor.id,"class_id":selected_class.id,"version":editor.version,"content":editor.content.duplicate(true)})
+	var action := "save_revision" if editor.get("is_revision", false) else "save_draft"
+	var response := await write({"action":action,"lesson_id":editor.id,"class_id":selected_class.id,"version":editor.version,"content":editor.content.duplicate(true)})
 	if response.has("error"):
 		return
-	editor = response.draft
-	dirty = false
+	accept_saved_draft(response.draft, action == "save_revision")
 	if review_after:
 		publish_approved = false
 		route = "publish"
 	render()
 	notify("Naka-save na ang draft.", "success")
+
+func accept_saved_draft(draft: Dictionary, is_revision: bool) -> void:
+	editor = draft.duplicate(true)
+	dirty = false
+	if is_revision:
+		teacher_data.update_draft(data, draft)
+		editor.content = editor.revision_content
+		editor.is_revision = true
+		editor.published = false
+
+func discard_revision(item: Dictionary) -> void:
+	var result := await write({"action":"discard_revision","class_id":selected_class.id,"lesson_id":item.id,"version":item.version})
+	if not result.has("error"):
+		finish_discard_revision(result.draft)
+
+func finish_discard_revision(draft: Dictionary) -> void:
+	teacher_data.update_draft(data, draft)
+	editor = draft.duplicate(true)
+	route = "teacher_lesson"
+	render()
+	notify("Naitapon na ang draft ng mga pagbabago.", "success")
 
 func show_publish() -> void:
 	var standalone: bool = editor.content.get("kind", "lesson") == "game"
@@ -1562,10 +1599,13 @@ func show_publish() -> void:
 			activity_list.visible = expanded
 			disclosure.text = "Itago ang mga laro" if expanded else "Mga laro (%s)" % activities.size()
 			disclosure.icon = UiIcon.UP if expanded else UiIcon.DOWN)
-	teacher_ui.detail_note("Makikita na ito ng mga mag-aaral pagkatapos ibahagi. Hindi na mababago ang nailathalang bersiyon.")
+	if editor.get("is_revision", false):
+		teacher_ui.detail_note("Makikita ng mga magsisimula pa lang ang bagong bersiyon. Magpapatuloy ang ibang mag-aaral sa bersiyong nasimulan nila.")
+	else:
+		teacher_ui.detail_note("Makikita na ito ng mga mag-aaral pagkatapos ibahagi.")
 	var approval := CheckBox.new()
 	approval.name = "PublicationApproval"
-	approval.text = "Nasuri ko ang nilalaman at tama ang napiling klase."
+	approval.text = "Nasuri ko ang mga pagbabago para sa kasalukuyang aralin." if editor.get("is_revision", false) else "Nasuri ko ang nilalaman at tama ang napiling klase."
 	approval.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	approval.button_pressed = publish_approved
 	approval.custom_minimum_size.y = 48
@@ -1576,8 +1616,9 @@ func show_publish() -> void:
 		approval.add_theme_color_override(font_state, Color("354237"))
 	body.add_child(approval)
 	edit_fields["publication_approval"] = approval
-	var publish_button: Button = teacher_ui.detail_action("Oo, ibahagi sa klase", publish_lesson)
-	publish_button.accessibility_name = "Ibahagi sa " + selected_class.name
+	var is_revision: bool = editor.get("is_revision", false)
+	var publish_button: Button = teacher_ui.detail_action("Ilathala ang mga pagbabago" if is_revision else "Oo, ibahagi sa klase", publish_lesson)
+	publish_button.accessibility_name = publish_button.text if is_revision else "Ibahagi sa " + str(selected_class.name)
 	publish_button.name = "ConfirmPublication"
 	publish_button.disabled = busy or not publish_approved
 	approval.toggled.connect(func(value):
@@ -1590,19 +1631,34 @@ func show_publish() -> void:
 func publish_lesson() -> void:
 	if busy or not publish_approved:
 		return
-	var result := await write({"action":"publish","class_id":selected_class.id,"lesson_id":editor.id,"version":editor.version})
+	var action := "publish_revision" if editor.get("is_revision", false) else "publish"
+	var result := await write({"action":action,"class_id":selected_class.id,"lesson_id":editor.id,"version":editor.version})
 	if not result.has("error"):
-		dirty = false
-		publish_approved = false
-		teacher_ui.publication = {"lesson_id":editor.id,"title":editor.content.title,"class_name":selected_class.name}
-		route = "publication_done"
-		tab = 2
-		await refresh()
+		await finish_publication(result)
+
+func finish_publication(result := {}) -> void:
+	dirty = false
+	publish_approved = false
+	var is_revision: bool = editor.get("is_revision", false)
+	var published_draft: Dictionary = result.get("draft", editor).duplicate(true)
+	published_draft.published = true
+	teacher_data.update_draft(data, published_draft)
+	editor = published_draft
+	var destination := "games" if editor.content.get("kind", "lesson") == "game" else "lessons"
+	teacher_ui.publication = {"lesson_id":editor.id,"title":editor.content.title,"class_name":selected_class.name,"return_to":destination,"is_revision":is_revision}
+	route = "publication_done"
+	tab = 2
+	await refresh()
+	if is_revision:
+		notify("Nailathala na sa klase ang mga pagbabago.", "success")
+	else:
 		notify("Naibahagi na sa klase ang iyong ginawa.", "success", "Naibahagi na")
 
 func write(payload: Dictionary) -> Dictionary:
 	if busy or not pending.is_empty():
 		return {"error":{"message":"May hinihintay pang save."}}
+	if not teacher and payload.get("lesson_id") == lesson.get("id") and lesson.has("lesson_revision"):
+		payload.lesson_revision = int(lesson.lesson_revision)
 	payload.operation_id = _uuid()
 	pending = payload.duplicate(true)
 	var response := await request(payload)
@@ -1641,7 +1697,7 @@ func check_pending() -> void:
 		# Retry the original immutable request; never manufacture another operation.
 		response = await request(pending)
 		if response.has("error"):
-			if response.error.get("code", "") in ["operation_conflict", "not_allowed", "lesson_locked", "lesson_invalid", "lesson_size", "duplicate"]:
+			if response.error.get("code", "") in ["operation_conflict", "not_allowed", "lesson_locked", "lesson_invalid", "activity_invalid", "lesson_size", "duplicate"]:
 				pending = {}
 			render()
 			return
@@ -1659,13 +1715,18 @@ func check_pending() -> void:
 	if voice:
 		await activity_ui.accept_voice(response)
 		return
-	if action == "save_draft":
-		editor = response.draft
-		dirty = false
+	if action in ["save_draft", "save_revision"]:
+		accept_saved_draft(response.draft, action == "save_revision")
 		route = "editor"
 	elif action == "publish":
 		dirty = false
 		route = "games" if editor.get("content", {}).get("kind", "lesson") == "game" else "lessons"
+	elif action == "publish_revision":
+		await finish_publication(response)
+		return
+	elif action == "discard_revision":
+		finish_discard_revision(response.draft)
+		return
 	elif action in ["start_attempt", "answer"]:
 		attempt = response.attempt
 		question_index = maxi(0, attempt.answers.size()-1) if action == "answer" else attempt.answers.size()
@@ -1694,7 +1755,22 @@ func open_lesson(item: Dictionary, resume := false) -> void:
 	preview = false
 	attempt = attempt_for(item.id)
 	page = clampi(int(reading_for(item.id).page), 0, item.content.pages.size()-1)
-	route = "reader" if resume else "overview"
+	route = "overview"
+	if resume:
+		await begin_lesson_reading(page)
+	else:
+		render()
+
+func begin_lesson_reading(destination: int) -> void:
+	if busy:
+		return
+	if lesson.has("lesson_revision") and not reading_for(lesson.id).has("lesson_id"):
+		var result := await write({"action":"reading","lesson_id":lesson.id,"page":destination,"complete":false})
+		if result.has("error"):
+			render()
+			return
+	page = destination
+	route = "reader"
 	render()
 
 func show_missing_download() -> void:
@@ -2011,6 +2087,7 @@ func clear_achievement_state() -> void:
 		student_ui.expanded.clear()
 	achievement_seen.clear()
 	achievement_notices.clear()
+	achievements_earned_only = false
 
 func accept_achievements(response: Dictionary) -> void:
 	if teacher:
@@ -2032,16 +2109,50 @@ func show_achievements() -> void:
 	if catalog.is_empty():
 		notify("Suriin muli ang koneksiyon upang makuha ang kumpirmadong tala.", "warning", "Hindi pa makuha ang mga badge", {"cue":"connection", "action_text":"Suriin muli", "action":refresh})
 		return
-	for category in ["reading", "activity"]:
-		label("Pagbasa" if category == "reading" else "Pili-salita", 30, accent())
-		for definition in catalog:
-			if definition.category != category:
-				continue
-			var award: Dictionary = {}
-			for earned in data.get("achievements", []):
-				if earned.achievement_id == definition.id:
-					award = earned
-			var count := int(data.get("achievement_counts", {}).get(category, 0))
+	var filters := HFlowContainer.new()
+	filters.name = "AchievementFilters"
+	filters.add_theme_constant_override("h_separation", 10)
+	body.add_child(filters)
+	var cards := VBoxContainer.new()
+	cards.name = "AchievementCollection"
+	cards.add_theme_constant_override("separation", 10)
+	body.add_child(cards)
+	var selections := ButtonGroup.new()
+	for only_earned in [false, true]:
+		var filter: Button = button("Nakamit" if only_earned else "Lahat",
+			_show_achievement_cards.bind(cards, catalog, only_earned), true, filters)
+		filter.name = "AchievementsEarned" if only_earned else "AchievementsAll"
+		filter.toggle_mode = true
+		filter.button_group = selections
+		filter.set_pressed_no_signal(only_earned == achievements_earned_only)
+	_show_achievement_cards(cards, catalog, achievements_earned_only)
+
+func _show_achievement_cards(cards: VBoxContainer, catalog: Array, only_earned: bool) -> void:
+	achievements_earned_only = only_earned
+	for child in cards.get_children():
+		cards.remove_child(child)
+		child.queue_free()
+	var awards := {}
+	for award in data.get("achievements", []):
+		awards[award.achievement_id] = award
+	var groups := {
+		"reading":"Pagbasa", "activity":"Pili-salita", "flashcard":"Flashcards",
+		"story":"Pag-unawa sa Kuwento", "timed":"Oras-salita", "matching":"Pagtutugma",
+		"sentence":"Pagbuo ng Pangungusap", "written":"Isulat ang Sagot",
+		"spoken":"Sabihin ang Sagot", "variety":"Iba’t Ibang Laro", "lesson_pair":"Basahin at Magsanay",
+	}
+	var shown := 0
+	for group in groups:
+		var definitions := catalog.filter(func(definition):
+			return definition.category == group and (not only_earned or awards.has(definition.id)))
+		if definitions.is_empty():
+			continue
+		shown += definitions.size()
+		cards.add_child(text_label(groups[group], 30, accent()))
+		var next_tier := true
+		for definition in definitions:
+			var award: Dictionary = awards.get(definition.id, {})
+			var count := int(data.get("achievement_counts", {}).get(definition.category, 0))
 			var threshold := int(definition.threshold)
 			var panel := PanelContainer.new()
 			panel.name = "Badge_" + str(definition.id)
@@ -2055,7 +2166,7 @@ func show_achievements() -> void:
 			medal.name = "Medal"
 			medal.achievement_id = str(definition.id)
 			medal.earned = not award.is_empty()
-			medal.reading = category == "reading"
+			medal.reading = group == "reading"
 			medal.tier = 1 if threshold == 1 else (2 if threshold == 3 else 3)
 			row.add_child(medal)
 			var title := text_label(definition.name, 30, accent())
@@ -2063,9 +2174,16 @@ func show_achievements() -> void:
 			row.add_child(title)
 			column.add_child(row)
 			column.add_child(text_label(definition.description, 24, MUTED))
-			var state := "Hindi pa nakamit · %d sa %d" % [mini(count, threshold), threshold] if award.is_empty() else "Nakamit · %d sa %d\n%s" % [threshold, threshold, achievement_date(award)]
+			var state := "Hindi pa nakamit"
+			if not award.is_empty():
+				state = "Nakamit · %d sa %d\n%s" % [threshold, threshold, achievement_date(award)]
+			elif next_tier:
+				state += " · %d sa %d" % [mini(count, threshold), threshold]
+				next_tier = false
 			column.add_child(text_label(state, 24, INK))
-			body.add_child(panel)
+			cards.add_child(panel)
+	if shown == 0:
+		cards.add_child(text_label("Wala ka pang nakamit na badge.", 23, MUTED))
 
 func show_achievement_notices() -> void:
 	if Notifications.active.get("kind", "") == "achievement":
@@ -2073,17 +2191,16 @@ func show_achievement_notices() -> void:
 	if achievement_notices.is_empty():
 		return
 	var names: Array[String] = []
+	var award_ids: Array[String] = []
 	var artwork_id := ""
 	for award in achievement_notices:
 		for definition in data.get("achievement_catalog", []):
 			if definition.id == award.achievement_id:
 				names.append(definition.name)
+				award_ids.append(str(award.achievement_id))
 				artwork_id = str(definition.id)
 	if names.is_empty():
 		return
-	var award_ids: Array[String] = []
-	for award in achievement_notices:
-		award_ids.append(str(award.achievement_id))
 	notify("\n".join(names), "achievement", "May bago kang nakamit!", {"achievement_id":artwork_id if names.size() == 1 else "", "event":"achievements:" + ":".join(award_ids), "once":true, "persistent":true, "action_text":"Isara ang pagbati", "action":func(): _acknowledge_achievements(award_ids), "dismiss":func(): _acknowledge_achievements(award_ids)})
 
 func _acknowledge_achievements(ids: Array[String]) -> void:
@@ -2174,14 +2291,11 @@ func _show_report_activity() -> void:
 		else:
 			teacher_ui.detail_card("Wala pang mag-aaral sa ulat", "")
 		return
-	var modes: Array = report.lesson.content.get("activities", []).map(func(a): return a.mode)
-	if not report.lesson.content.questions.is_empty():
-		modes.append("multiple_choice")
-	if not report_mode.is_empty():
-		modes = modes.filter(func(mode): return mode == report_mode)
+	var games: Array = report.lesson.content.get("activities", []).filter(func(a): return report_mode.is_empty() or a.mode == report_mode)
+	var has_questions: bool = report_mode in ["", "multiple_choice"] and not report.lesson.content.questions.is_empty()
 	var has_reading: bool = report.lesson.content.get("kind", "lesson") != "game"
-	var has_assessment := modes.any(func(mode): return mode not in ["flashcard", "typing"])
-	var has_practice := modes.any(func(mode): return mode in ["flashcard", "typing"])
+	var has_assessment := has_questions or games.any(func(a): return not StudentProgression.practice_only(a))
+	var has_practice := has_questions or not games.is_empty()
 	var completed := 0
 	var scored := 0
 	var practiced := 0
@@ -2565,7 +2679,7 @@ func show_report_detail() -> void:
 		teacher_ui.detail_note("Walang naitalang gawain para sa napiling salaan.", evidence)
 	_report_heading("Mga Nakamit · kabuuan sa klase")
 	if item.get("achievements", []).is_empty():
-		teacher_ui.detail_note("Wala pang badge. Lilitaw dito ang mga nakamit sa pagbasa at Pili-salita.")
+		teacher_ui.detail_note("Wala pang badge. Lilitaw dito ang mga nakamit sa mga natapos na gawain.")
 	for definition in report.get("achievement_catalog", []):
 		for award in item.get("achievements", []):
 			if award.achievement_id == definition.id:

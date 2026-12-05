@@ -67,4 +67,12 @@ Workspace organization, 20 October 2026: the original logo now lives at [design/
 
 Each earned image is fitted to a transparent 256 × 256 PNG. Each locked image uses the same alpha channel and a muted lavender palette derived from the earned image's luminance.
 
+## Game achievement badges, 3 December 2026
+
+The built-in ImageGen tool created `workspace/badges/game-medals.png`, a transparent 3 × 2 atlas of gold-rimmed, plum-enamel shields. The prompts specified a single flashcard, three fanned flashcards, an analog stopwatch, an open storybook, interlocking puzzle tiles, and sentence word tiles with a pencil. The follow-up removed the gold backdrop while preserving the layout and art. Godot uses the same cells for Ako, Progreso, and new-award notices, with reduced opacity for locked badges.
+
+The built-in ImageGen tool used the game atlas as a reference for `workspace/badges/milestone-medals.png`. The edit prompt preserved the shield frames, transparent 3 × 2 grid, and gold-and-purple palette while replacing the center symbols. In order, the new symbols show an open book, three closed books, an open book with laurels, a checked answer tile, three fanned answer tiles, and a checked tile with laurels and a crown. Ako, Progreso, and award notices share the new atlas. Locked medals use reduced opacity.
+
+The built-in ImageGen tool created `workspace/badges/collection-medals.png` from the game medal reference. The prompt kept the six gold and plum shields in their transparent grid and replaced the center symbols with a keyboard, microphone, three game shapes, a book and checked answer, crowned answer cards, and starred vocabulary cards. Godot draws the new tier thresholds on the collection medals.
+
 The native account-entry, student-workspace and games music loops are original synthesized WAV files copied from design/scene-music. Their arrangement and playback plan are documented there.

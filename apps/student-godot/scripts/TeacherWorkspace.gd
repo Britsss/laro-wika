@@ -433,10 +433,22 @@ func lesson_missing_text(item: Dictionary) -> String:
 		return "Lagyan ng teksto ang bawat pahina."
 	return ""
 
+func edit_revision(item: Dictionary) -> void:
+	var revision := item.duplicate(true)
+	revision.content = revision.get("revision_content") if revision.get("revision_content") is Dictionary else revision.content
+	revision.published = false
+	revision.is_revision = true
+	w.edit_draft(revision)
+
+func confirm_discard_revision(item: Dictionary) -> void:
+	w.guard(func(): w.popup("Itapon ang draft ng mga pagbabago?",
+		"Mananatiling nakalathala ang kasalukuyang aralin.", w.discard_revision.bind(item),
+		"Itapon ang draft", "Bumalik"))
+
 func lesson_detail() -> void:
 	var is_published: bool = w.editor.get("published", false)
 	var missing := "" if is_published else lesson_missing_text(w.editor)
-	var status := "Nailathala · hindi na nae-edit" if is_published else "Draft · pribado sa guro"
+	var status := "Naibahagi sa " + str(w.selected_class.name) if is_published else "Draft · pribado sa guro"
 	if not missing.is_empty():
 		status = "Draft na kulang · pribado sa guro"
 	detail_card(status, missing)
@@ -445,11 +457,16 @@ func lesson_detail() -> void:
 		w.publish_approved = false
 		open_route("publish")
 	if is_published:
+		var has_revision: bool = w.editor.get("revision_content") is Dictionary
+		if w.selected_class.get("active", true):
+			detail_action("Ituloy ang pag-edit" if has_revision else "I-edit ang aralin", edit_revision.bind(w.editor))
 		detail_action("Kopyahin sa bagong draft", func():
 			w.editor = {"id":w._uuid(),"version":0,"published":false,"content":w.editor.content.duplicate(true)}
 			w.dirty = true
 			w.route = "editor"
-			w.render())
+			w.render(), true)
+		if has_revision and w.selected_class.get("active", true):
+			detail_action("Itapon ang draft ng mga pagbabago", confirm_discard_revision.bind(w.editor), true)
 	elif missing.is_empty():
 		detail_action("Suriin bago ibahagi", review)
 		detail_action("I-edit ang draft", edit, true)

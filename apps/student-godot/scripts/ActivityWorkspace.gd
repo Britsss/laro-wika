@@ -1,5 +1,6 @@
 extends RefCounted
 ## All activity UI uses the existing workspace controls and authenticated gateway.
+const Progression := preload("res://scripts/StudentProgression.gd")
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const NAMES := {"multiple_choice":"Pili-salita", "matching":"Tambalang Salita", "drag_match":"Salita-sort", "flashcard":"Balik-salita", "story":"Kuwento-quest", "time_attack":"Oras-salita", "typing":"Buo-pangungusap", "typed_answer":"Isulat ang Salita", "spoken_answer":"Sabihin ang Salita"}
 const SPOKEN_INSTRUCTIONS := "Sabihin ang sagot. Maaari mo ring i-type ito."
@@ -111,20 +112,17 @@ func ready() -> void:
 		var offline_status: String = Backend.offline_store.status(w.lesson.id)
 		if not offline_status.is_empty():
 			w.label(offline_status, 23)
-	if activity.mode == "time_attack" and Backend.offline_enabled() and Backend.offline_store.offline:
-		const OFFLINE_RULES := "Offline na pagsasanay. May 20 segundo bawat tanong, walang marka."
-		w.label(OFFLINE_RULES, 25)
-		if not w.teacher and not preview:
-			w.narration_control("Pakinggan ang panuto", instructions + "\n" + OFFLINE_RULES)
-			w.button("Magsanay offline · 20 segundo", func(): start(true))
-			return
-	var completed_practice: bool = record.get("complete", false) and record.get("kind") == "practice"
-	var practice: bool = preview or activity.get("legacy", false) or activity.mode in ["flashcard", "typing"] or completed_practice
+	var timed: bool = activity.mode == "time_attack"
+	var offline_timed: bool = timed and not preview and Backend.offline_enabled() and Backend.offline_store.offline
+	var practice: bool = preview or Progression.practice_only(activity)
+	# Historical practice can remain in the workspace after a scored revision is published.
+	if not practice and record.get("kind") == "practice":
+		record = {}
 	w.label("%s gawain · %s" % [activity.items.size(), "Pagsasanay · Walang marka" if practice else "Unang pagtataya"], 25)
 	if preview:
 		w.label("SILIP LAMANG · Walang isusulat sa tala ng mag-aaral.", 23)
-	if activity.mode == "time_attack":
-		const TIMED_RULES := "20 segundo bawat tanong. Walang dagdag-puntos sa bilis. Maaaring pumili ng hiwalay na pagsasanay na walang oras."
+	if timed:
+		const TIMED_RULES := "20 segundo bawat tanong sa pagtataya. Walang dagdag-puntos sa bilis."
 		w.label(TIMED_RULES, 25)
 		instructions += "\n" + TIMED_RULES
 	if not w.teacher and not preview:
@@ -132,14 +130,21 @@ func ready() -> void:
 	if activity.get("legacy", false):
 		w.button("Magsanay muli · walang bagong marka", func(): start(true))
 	elif record.get("complete", false) and not preview:
-		w.button("Balikan ang pagsasanay" if record.get("kind") == "practice" else "Tingnan ang unang resulta", func():
+		var caption := "Balikan ang pagsasanay" if practice else "Tingnan ang unang resulta"
+		if record.get("pending_sync", false):
+			caption = "Tingnan ang katayuan ng pag-sync"
+		w.button(caption, func():
 			w.route = "activity_result"
 			w.render())
-		w.button("Magsanay muli · walang bagong marka", func(): start(true), true)
+		if not record.get("pending_sync", false):
+			w.button("Magsanay offline" if offline_timed else "Magsanay muli · walang bagong marka", func(): start(true), true)
+	elif offline_timed:
+		w.label("Kumonekta sa internet para masagutan ang unang pagtataya.", 25)
+	elif practice:
+		w.button("Magsimula" if preview or record.is_empty() else "Ituloy ang pagsasanay", func(): start(true))
 	else:
-		w.button("Magsimula" if record.is_empty() else "Ituloy ang parehong gawain", func(): start(false))
-	if activity.mode == "time_attack" and not record.get("complete", false):
-		w.button("Magsanay nang walang oras", func(): start(true), true)
+		w.button("Magsimula ng pagtataya" if record.is_empty() else "Ituloy ang pagtataya", func(): start(false))
+
 
 func legacy_practice(lesson: Dictionary) -> void:
 	var items: Array = []
@@ -289,11 +294,13 @@ func play() -> void:
 		w.activity_progress(index, activity.items.size())
 	if activity.mode == "time_attack" and timer_until > 0:
 		countdown(round_header)
-	if activity.mode != "flashcard":
+	var flip_card_round: bool = activity.mode == "flashcard" and record.kind == "practice"
+	if not flip_card_round:
+		var hint: String = "Piliin ang tamang kahulugan." if activity.mode == "flashcard" else PLAY_HINTS.get(activity.mode, "")
 		if w.student_game_detail():
-			w.student_ui.game_prompt(item.prompt, PLAY_HINTS.get(activity.mode, ""))
+			w.student_ui.game_prompt(item.prompt, hint)
 		else:
-			w.card(item.prompt, PLAY_HINTS.get(activity.mode, ""))
+			w.card(item.prompt, hint)
 	if item.has("passage") and not str(item.passage).is_empty():
 		passage_panel(str(item.passage))
 	var written_input: LineEdit
@@ -303,8 +310,10 @@ func play() -> void:
 		"matching", "drag_match":
 			placement_board(item)
 		"flashcard":
-			flashcard(item)
-			return
+			if flip_card_round:
+				flashcard(item)
+				return
+			choices(item)
 		"typing":
 			sentence_board(item)
 		"typed_answer", "spoken_answer":
@@ -679,7 +688,7 @@ func move_word(id: String, insertion: int) -> void:
 func flashcard(item: Dictionary) -> void:
 	var card := paper_panel(w.body, not reveal)
 	card.add_child(w.text_label("Kahulugan" if reveal else "Salitang babalikan", 24, w.accent()))
-	card.add_child(w.text_label(str(item.meaning if reveal else item.prompt), 34))
+	card.add_child(w.text_label(flashcard_meaning(item) if reveal else str(item.prompt), 34))
 	if reveal:
 		card.add_child(w.text_label(str(item.prompt), 25, w.accent()))
 		var known: Button = w.button("Naaalala ko", func():
@@ -697,6 +706,18 @@ func flashcard(item: Dictionary) -> void:
 			reveal = true
 			flip_pending = true
 			redraw_board("rating"))
+
+func flashcard_meaning(item: Dictionary) -> String:
+	if not activity.get("scored", false):
+		return str(item.get("meaning", ""))
+	if preview:
+		return str(item.choices[int(item.solution)]) if int(item.solution) >= 0 else ""
+	var first := attempt_for(w.lesson.id, activity.id)
+	for answer in first.get("answers", []):
+		if answer.get("item_id") == item.id:
+			return str(answer.get("meaning", ""))
+	return ""
+
 
 func flip_card(id: int) -> void:
 	var card := instance_from_id(id) as Control
@@ -742,6 +763,10 @@ func submit() -> void:
 		for key in ["solution", "accepted", "example", "meaning"]:
 			if item.has(key):
 				feedback[key] = item[key]
+		if activity.mode == "flashcard":
+			feedback.erase("solution")
+			feedback.meaning = flashcard_meaning(item)
+			feedback.rating = response
 		record.answers.append(feedback)
 		record.complete = record.answers.size() == activity.items.size()
 		record.state = "feedback"
@@ -962,7 +987,7 @@ func results() -> void:
 			w.navigate(3))
 
 func readable_response(item: Dictionary, value: Variant) -> String:
-	if activity.mode in ["multiple_choice", "story", "time_attack"]:
+	if activity.mode in ["multiple_choice", "story", "time_attack"] or (activity.mode == "flashcard" and (value is int or value is float)):
 		return str(item.choices[int(value)])
 	if activity.mode == "flashcard":
 		return "Naaalala ko" if value == "known" else "Balikan ko"
@@ -990,7 +1015,10 @@ func cards() -> void:
 	for i in range(record.answers.size()):
 		if record.answers[i].get("rating") == "review":
 			var item: Dictionary = activity.items[i]
-			var detail := str(item.meaning) + "\n" + str(record.answers[i].get("example", ""))
+			var meaning := str(record.answers[i].get("meaning", ""))
+			if meaning.is_empty():
+				meaning = flashcard_meaning(item)
+			var detail := meaning + "\n" + str(record.answers[i].get("example", ""))
 			if w.student_game_detail():
 				w.student_ui.game_panel(item.prompt, detail)
 			else:

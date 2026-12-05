@@ -22,6 +22,7 @@ const allSuites = [
   { name: 'eight-games', script: 'eight_games', fixture: true },
   { name: 'native-completion', script: 'native_completion', fixture: true },
   { name: 'offline-learning', script: 'offline_learning', fixture: true },
+  { name: 'lesson-revisions', script: 'lesson_revisions', fixture: true },
   { name: 'sessions', script: 'session_flow', fixture: false },
   { name: 'session-http', script: 'session_http', fixture: true },
   { name: 'state-cleanup', script: 'grade6_state', fixture: false },
@@ -136,7 +137,7 @@ func ${method}() -> void:
 `);
       }
       const args = ['--path', 'apps/student-godot', '--log-file', join(directory, 'engine.log'), '--script', entry];
-      if (['typography', 'sessions', 'session-http', 'state-cleanup', 'offline-learning'].includes(suite.name)) args.unshift('--headless');
+      if (['typography', 'sessions', 'session-http', 'state-cleanup', 'offline-learning', 'lesson-revisions'].includes(suite.name)) args.unshift('--headless');
       if (suite.fixture) args.push('--', '--fixture');
       const log = await run(godot, args, directory);
       results.push({ name: suite.name, passed: true, checks: await checksIn(directory, log) });

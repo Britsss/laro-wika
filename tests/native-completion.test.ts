@@ -41,10 +41,13 @@ test('profile defaults, readiness, ownership, receipts and immutable roster fiel
   await assert.rejects(() => f.db.exec(`update public.lw_students set display_name='Bypass'`));
   await f.db.exec('reset role');
 });
-test('standalone games publish, play all eight modes without reading and never inflate lesson badges', async () => {
-  for (const entry of MODE_FIXTURES) {
-    const activity = structuredClone(entry.content.activities![0]);
-    const content = { ...entry.content, kind: 'game' as const, pages: [], glossary: [], activities: [activity] };
+test('standalone games publish, play all nine modes without reading and never inflate lesson badges', async () => {
+  const games = MODE_FIXTURES.map(entry => entry.content);
+  const typed = games.find(game => game.activities![0].mode === 'typed_answer')!;
+  games.push({ ...typed, activities: [{ ...typed.activities![0], mode: 'spoken_answer' }] });
+  for (const game of games) {
+    const activity = structuredClone(game.activities![0]);
+    const content = { ...game, kind: 'game' as const, pages: [], glossary: [], activities: [activity] };
     assert.equal(validateLesson(content, true).kind, 'game');
     const lesson_id = crypto.randomUUID();
     const op = (action: string, extra: any = {}) => ({ action, lesson_id, operation_id: crypto.randomUUID(), ...extra });
@@ -55,15 +58,24 @@ test('standalone games publish, play all eight modes without reading and never i
     await learning(f.teacherToken, publish); await learning(f.teacherToken, publish);
     const publicLesson = (await learning(token, { action: 'workspace' })).lessons.find((l: any) => l.id === lesson_id);
     assert.equal(publicLesson.content.kind, 'game'); assert.deepEqual(publicLesson.content.pages, []);
-    for (const key of ['solution', 'accepted', 'explanation', 'example', 'rationales'])
+    for (const key of ['solution', 'accepted', 'explanation', 'example', 'rationales', 'meaning'])
       assert.equal(publicLesson.content.activities[0].items[0][key], undefined);
     await assert.rejects(() => learning(token, op('reading', { page: 0, complete: true })));
     const started = await learning(token, op('start_activity', { activity_id: activity.id }));
     const item = activity.items[0];
-    const response = activity.mode === 'flashcard' ? 'review' : activity.mode === 'typed_answer' ? (item as any).accepted[0] : (item as any).solution;
+    const response = activity.mode === 'typing' ? item.solution[0] : ['typed_answer','spoken_answer'].includes(activity.mode) ? item.accepted[0] : item.solution;
     const answer = op('submit_activity', { activity_id: activity.id, attempt_id: started.activity_attempt.id, index: 0, response });
     const result = await learning(token, answer);
     assert.equal(result.activity_attempt.complete, true, activity.mode);
+    assert.equal(result.activity_attempt.kind, 'assessment');
+    assert.ok(result.activity_attempt.score > 0);
+    const replay = await learning(token, op('start_activity', { activity_id: activity.id, practice: true }));
+    const practice = await learning(token, op('submit_activity', {
+      activity_id: activity.id, attempt_id: replay.activity_attempt.id, index: 0,
+      response: activity.mode === 'flashcard' ? 'review' : response,
+    }));
+    assert.equal(practice.activity_attempt.kind, 'practice');
+    assert.equal(practice.activity_attempt.score, null);
     assert.deepEqual(await learning(token, answer), result);
     assert.deepEqual((await learning(token, { action: 'operation_status', operation_id: answer.operation_id })).result, result);
     const report = await learning(f.teacherToken, { action: 'report', lesson_id, completion: 'complete' });
@@ -72,7 +84,9 @@ test('standalone games publish, play all eight modes without reading and never i
   }
   const ws = await learning(token, { action: 'workspace' });
   assert.equal(ws.reading.length, 0); assert.equal(ws.attempts.length, 0);
-  assert.deepEqual(ws.achievement_counts, { reading: 0, activity: 0 }); assert.deepEqual(ws.achievements, []);
+  assert.deepEqual(ws.achievement_counts, { reading: 0, activity: 0, flashcard: 1, timed: 1, story: 1, matching: 2, sentence: 1, written: 1, spoken: 1, variety: 8, lesson_pair: 0 });
+  assert.deepEqual(ws.achievements.map((award: any) => award.achievement_id).sort(),
+    ['flashcard_1', 'matching_1', 'sentence_1', 'spoken_1', 'story_1', 'timed_1', 'variety_3', 'variety_5', 'variety_7', 'written_1']);
 });
 test('standalone structural rules reject mixed content and keep legacy reading requirements', () => {
   const base = MODE_FIXTURES[0].content;

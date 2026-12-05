@@ -395,7 +395,7 @@ func learning(body: Dictionary) -> Dictionary:
 	if store.offline and body.action in ["submit_activity", "advance_activity", "resume_activity"]:
 		var timed: Dictionary = store.find_attempt(store.view(), "activity_attempts", body)
 		if timed.get("mode") == "time_attack" and timed.get("kind") == "assessment":
-			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
+			return {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa unang pagtataya sa Oras-salita."}}
 	_offline_busy = true
 	var local: Dictionary = store.queue_write(body)
 	if not local.has("error") and not store.offline:
@@ -410,11 +410,14 @@ func learning(body: Dictionary) -> Dictionary:
 		else:
 			local = synced.results.get(body.operation_id, local)
 	if not local.has("error") and store.offline and local.get("activity_attempt", {}).get("mode") == "time_attack" and local.activity_attempt.get("kind") == "assessment":
-		local = {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa may-markang Oras-salita. Pumili ng offline na pagsasanay."}}
+		local = {"error":{"code":"timed_online_required","message":"Kailangan ng internet para sa unang pagtataya sa Oras-salita."}}
 	_offline_busy = false
 	return local
 
 func _learning_raw(body: Dictionary) -> Dictionary:
+	if role == "student" and body.action in ["workspace", "content_manifest", "download_content"]:
+		body = body.duplicate()
+		body.supports_lesson_revisions = true
 	return await _request("/functions/v1/learning-api", body)
 
 func change_password(current: String, replacement: String) -> Dictionary:

@@ -9,7 +9,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Copy `.env.example` to ignored `.env.local` and configure only the **public** Supabase URL and publishable key for the browser. The teacher uses the same Supabase identity as the native app. Sessions stay in memory and are cleared by reload/sign-out.
+Copy `.env.example` to ignored `.env.local` and configure only the **public** Supabase URL and publishable key for the browser. The teacher uses the same Supabase identity as the native app. After signing in to the web portal, the Supabase session survives reloads and browser restarts in that browser profile. The portal validates the teacher with the account service before showing the workspace. Use **Sign out** to end the browser session, especially on a shared computer.
 
 For local fictional checks, start `pnpm fixture` in another terminal and set `VITE_FIXTURE_MODE=true` for the development server. The fixture switch cannot activate in a production Vite build. Test-only teacher: `teacher@example.test` / `FictionalTeacher!2026`.
 

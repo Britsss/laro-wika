@@ -4,11 +4,11 @@ const url = fixture ? 'http://127.0.0.1:4181' : (import.meta.env.VITE_SUPABASE_U
 const key = fixture ? 'local-fixture' : import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
 export const configured = Boolean(url && key && !url.includes('YOUR_PROJECT') && !key.includes('YOUR_'));
 export const fixtureMode = fixture;
+export const authStorageKey = `lw-teacher-portal-auth:${url}`;
 let client: Promise<SupabaseClient> | undefined;
-let fixtureToken = '';
 function getClient() {
   client ??= import('@supabase/supabase-js').then(({ createClient }) => createClient(url, key, {
-    auth: { persistSession: false, autoRefreshToken: true, detectSessionInUrl: false },
+    auth: { storageKey: authStorageKey, persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
   }));
   return client;
 }
@@ -17,22 +17,24 @@ export class ApiError extends Error {
 }
 export async function signIn(email: string, password: string) {
   if (!configured) throw new ApiError('configuration', 'Connect the development backend before signing in.');
-  if (fixture) {
-    const response = await fetch(url + '/auth/v1/token?grant_type=password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email, password }) });
-    const session = await response.json();
-    if (!response.ok) throw new ApiError('credentials', 'Email or password did not match.');
-    fixtureToken = session.access_token; return;
-  }
   const { error } = await (await getClient()).auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw new ApiError('credentials', 'Email or password did not match, or the account is unavailable.');
 }
 export async function signOut() {
-  fixtureToken = '';
-  if (client) await (await client).auth.signOut({ scope: 'local' });
+  if (!client) return;
+  const { error } = await (await client).auth.signOut({ scope: 'local' });
+  if (error) throw new ApiError('sign_out', 'Sign-out could not be completed. Check your connection and try again.');
+}
+export async function getAccessToken() {
+  if (!configured) return;
+  const { data, error } = await (await getClient()).auth.getSession();
+  if (error?.name === 'AuthRetryableFetchError') {
+    throw new ApiError('unconfirmed', 'Could not check your session. Check your connection and reload to try again.');
+  }
+  return data.session?.access_token;
 }
 export async function api<T = any>(body: Record<string, unknown>): Promise<T> {
-  const auth = (await client)?.auth;
-  const token = fixture ? fixtureToken : (await auth?.getSession())?.data.session?.access_token;
+  const token = await getAccessToken();
   if (!token) throw new ApiError('session_expired', 'Your session expired. Sign in again.', 401);
   let response: Response;
   try {
