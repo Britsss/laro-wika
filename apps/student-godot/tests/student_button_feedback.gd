@@ -607,6 +607,22 @@ func _game_detail(workspace, motion: Node) -> void:
 		]}
 	var item: Dictionary = workspace.data.lessons[0]
 	var original_content: Dictionary = item.content.duplicate(true)
+	var saved_sort := {"id":"old-sort", "title":"Salita-sort", "mode":"drag_match",
+		"instructions":"Basahin at kumpirmahin ang sagot.", "items":[]}
+	item.content = {"kind":"game", "title":"Salita-sort", "activities":[saved_sort], "questions":[], "pages":[]}
+	workspace.activity_ui.open(item, saved_sort)
+	await _settle()
+	var heading := workspace.find_child("GameHeading", true, false).get_child(0) as Label
+	_check(heading.text == "Pangkatin ang mga Pahayag" and heading.get_line_count() > 1 and heading.get_global_rect().end.x <= workspace.get_viewport_rect().end.x, "the old sorting title wraps inside the narrow game heading")
+	_check(workspace._report_publication_title(item.id, item.content.title) == heading.text, "the report resolves the same standalone game title")
+	saved_sort.title = "Mga Pahayag Tungkol sa Kalikasan"
+	saved_sort.instructions = "Hanapin ang pahayag tungkol sa ulan."
+	workspace.activity_ui.open(item, saved_sort)
+	await _settle()
+	heading = workspace.find_child("GameHeading", true, false).get_child(0) as Label
+	_check(heading.text == saved_sort.title and workspace.GameWording.display_instructions(saved_sort) == saved_sort.instructions, "custom titles and directions survive the label change")
+	_check(workspace.GameWording.display_title("story", "Kuwento-quest") == "Pag-unawa sa Kuwento" and workspace.GameWording.display_title("story", "Salita-sort") == "Salita-sort", "only the matching mode's former default is renamed")
+	item.content = original_content.duplicate(true)
 	item.content.title = "Mga Pang-ugnay"
 	item.content.activities = [activity]
 	item.content.questions = [{"prompt":"Alin ang pang-ugnay?", "choices":["at", "mabilis", "bata"]}]
@@ -869,7 +885,7 @@ func _game_formats(workspace, motion: Node) -> void:
 			"typed_answer", "spoken_answer":
 				if mode == "spoken_answer":
 					var microphone := workspace.find_child("MicrophoneControl", true, false) as Button
-					_check(microphone != null and microphone.get_theme_stylebox("normal").texture == icons.MICROPHONE_FACE and _game_detail_button(workspace, "I-type ang sagot").visible, "spoken play shows its illustrated microphone and typing fallback")
+					_check(microphone != null and microphone.get_theme_stylebox("normal").texture == icons.MICROPHONE_FACE and _game_detail_button(workspace, "Isulat ang sagot").visible, "spoken play shows its illustrated microphone and typing fallback")
 					_check(not workspace.shell.student_footer.visible, "spoken play has no empty footer while waiting to record")
 					workspace.data.erase("voice_answers")
 					workspace.read_aloud.adapter = speech_adapter

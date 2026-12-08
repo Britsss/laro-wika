@@ -131,7 +131,7 @@ func run() -> void:
 	ws.render()
 	await ws.native_accounts.change_password()
 	await settle()
-	check(notices.active.kind == "error" and "kasalukuyang" in notices.active.message and "15 karakter" in notices.active.message, "profile password validation grouped")
+	check(notices.active.kind == "error" and "kasalukuyang" in notices.active.message and "8 karakter" in notices.active.message, "profile password validation grouped")
 	await close_modal()
 	ws.pending = {"action":"reading", "operation_id":"fictional-pending"}
 	ws.render()

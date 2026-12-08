@@ -157,8 +157,9 @@ func _save_password() -> void:
 		return
 	var password: String = w.edit_fields.teacher_reset_password.text
 	var errors := {}
-	if not Backend.new_password_valid(password):
-		errors.teacher_reset_password = Backend.NEW_PASSWORD_HINT
+	var password_error := Backend.new_password_error(password)
+	if not password_error.is_empty():
+		errors.teacher_reset_password = password_error
 	if password.is_empty() or password != w.edit_fields.teacher_reset_confirmation.text:
 		errors.teacher_reset_confirmation = "Hindi magkapareho ang dalawang password."
 	if not errors.is_empty():

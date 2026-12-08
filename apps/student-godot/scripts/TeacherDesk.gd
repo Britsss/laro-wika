@@ -1,4 +1,5 @@
 extends RefCounted
+const GameWording := preload("res://scripts/GameWording.gd")
 ## Presentation for the native teacher workspace.
 const TITLES := {"home":"", "classes":"Mga klase ko", "lessons":"Mga aralin", "reports":"Mga ulat ng klase", "profile":"Account ng guro"}
 const ICONS := {"classes":"classes","lessons":"lessons","reports":"reports","profile":"profile"}
@@ -31,7 +32,7 @@ static func apply(w) -> void:
 	if w.route == "activity_editor":
 		title = str(w.activity_editor.NAMES.get(w.activity_editor.activity.get("mode", ""), title))
 	elif w.activity_ui.preview and w.route.begins_with("activity_"):
-		title = str(w.activity_ui.activity.get("title", title))
+		title = GameWording.display_title(str(w.activity_ui.activity.get("mode", "")), str(w.activity_ui.activity.get("title", title)))
 	if w.route == "home":
 		home(w, paper, bar)
 		return
@@ -148,7 +149,7 @@ static func aralin_subpage(w, paper: VBoxContainer, bar: HBoxContainer, task_tit
 	page.add_child(header)
 	subpage_back(w, header, w.teacher_ui.aralin_parent_label())
 	var class_label := str(w.selected_class.get("name", ""))
-	var editor_title := str(w.editor.get("content", {}).get("title", ""))
+	var editor_title := GameWording.publication_title(w.editor.get("content", {}))
 	var title := task_title
 	var context := class_label
 	match w.route:

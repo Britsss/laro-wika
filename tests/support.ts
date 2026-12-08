@@ -41,6 +41,7 @@ export async function createFixture(entryMigration = true, achievementsMigration
     await db.exec(await readFile(new URL('../supabase/migrations/202610300002_class_lifecycle.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261111031357_native_accounts_standalone_games.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261201140241_student_avatars.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/202612050001_student_nicknames.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261201134709_voice_answer_retry.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/20261201150721_spoken_answer_retry.sql', import.meta.url), 'utf8'));
     await db.exec(await readFile(new URL('../supabase/migrations/202612030001_published_lesson_revisions.sql', import.meta.url), 'utf8'));

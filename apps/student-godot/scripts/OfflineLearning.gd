@@ -1,6 +1,7 @@
 extends RefCounted
 signal progress
 ## Durable student state. Storage is injected; production uses Android Keystore only.
+const GameWording := preload("res://scripts/GameWording.gd")
 const TRANSIENT := ["network", "unconfirmed", "response", "service_unavailable", "provider"]
 const WRITES := ["reading", "start_attempt", "answer", "start_activity", "submit_activity", "advance_activity", "pause_activity", "resume_activity"]
 const ACTIVITY_STATES := {"submit_activity":"active", "advance_activity":"feedback", "pause_activity":"active", "resume_activity":"paused"}
@@ -73,7 +74,7 @@ func enroll(profile: Dictionary, classroom: Dictionary) -> bool:
 		next.conflicts.append(CLASS_CHANGED)
 	# Never persist credentials or a teacher/roster profile.
 	next.profile = {}
-	for key in ["id", "username", "first_name", "last_name", "display_name", "avatar_id", "class_id", "must_change_password", "enrollment_confirmed"]:
+	for key in ["id", "username", "first_name", "last_name", "display_name", "nickname", "avatar_id", "class_id", "must_change_password", "enrollment_confirmed"]:
 		if profile.has(key):
 			next.profile[key] = profile[key]
 	next["class"] = {"id":classroom.get("id", ""), "name":classroom.get("name", ""), "active":classroom.get("active", true)}
@@ -264,7 +265,7 @@ func queue_write(body: Dictionary) -> Dictionary:
 	if body.has("attempt_id") and has_pending_voice(str(body.attempt_id)):
 		return failure("voice_pending", "Kumpirmahin muna ang sagot na ipinadala.")
 	if body.get("input_method") == "voice" and offline:
-		return failure("voice_online_required", "Kailangan ng internet para suriin ang binigkas na sagot. Maaari mong i-type ito.")
+		return failure("voice_online_required", "Kailangan ng internet para suriin ang binigkas na sagot. Maaari mo itong isulat.")
 	var data := view()
 	var copy := body.duplicate(true)
 	if copy.action in ["start_activity", "start_attempt"]:
@@ -457,7 +458,7 @@ func refresh(send: Callable, retry_parked := false, reload_workspace := true) ->
 	next.workspace = remote.duplicate(true)
 	for lesson in next.workspace.lessons:
 		lesson._has_games = not lesson.content.get("questions", []).is_empty() or not lesson.content.get("activities", []).is_empty()
-		lesson.content = {"title":lesson.content.title,"description":lesson.content.description,"kind":lesson.content.get("kind", "lesson"),"pages":[],"questions":[],"glossary":[],"activities":[]}
+		lesson.content = {"title":GameWording.publication_title(lesson.content),"description":lesson.content.description,"kind":lesson.content.get("kind", "lesson"),"pages":[],"questions":[],"glossary":[],"activities":[]}
 	var allowed := {}
 	for item in remote.lessons:
 		allowed[item.id] = true

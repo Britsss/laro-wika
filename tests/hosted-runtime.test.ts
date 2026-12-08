@@ -8,7 +8,7 @@ const fictional='fictional-only-stable-roster-secret-for-local-tests';
 const env=(values:Record<string,string>)=>(key:string)=>values[key];
 test('auth settings use code-only templates, require confirmation and leave SMTP credentials untouched',()=>{
  const p=authPatch('<p>{{ .Token }}</p>','<p>{{ .Token }}</p>');
- assert.equal(p.mailer_otp_length,8);assert.equal(p.mailer_otp_exp,600);assert.equal(p.password_min_length,15);assert.equal(p.mailer_autoconfirm,false);
+ assert.equal(p.mailer_otp_length,8);assert.equal(p.mailer_otp_exp,600);assert.equal(p.password_min_length,8);assert.ok(p.password_required_characters.startsWith("abcdefghijklmnopqrstuvwxyz:ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789:!"));assert.equal(p.mailer_autoconfirm,false);
  assert.equal(authPatch('{{ .Token }}','{{ .Token }}',true).password_hibp_enabled,true);
  assert.ok(!('smtp_pass' in p));assert.ok(!('smtp_host' in p));assert.throws(()=>authPatch('<a>link only</a>','{{ .Token }}'));
 });

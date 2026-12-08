@@ -2,7 +2,7 @@ extends SceneTree
 ## Walk the teacher Profile recovery flow against local Auth responses.
 
 const EMAIL := "teacher@example.test"
-const PASSWORD := "FictionalNewPassword42"
+const PASSWORD := "Guro!428"
 const CREDENTIAL := "fixture-recovery-credential"
 
 class MemoryVault extends RefCounted:

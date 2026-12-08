@@ -15,7 +15,7 @@ const activity = {
 const original = { title: 'Unang aralin', description: '', pages: [{ text: 'Unang pahina.' }, { text: 'Ikalawang pahina.' }],
   glossary: [], questions: [], schema_version: 2, activities: [activity] };
 const revised = { ...original, title: 'Bagong pamagat', pages: [{ text: 'Bagong pahina.' }],
-  activities: [{ ...activity, title: 'Bagong laro', items: [{ ...activity.items[0], solution: 1 }] }] };
+  activities: [{ ...activity, title: 'Bagong laro', items: [{ ...activity.items[0], choices: ['A', 'B', 'C'], solution: 1 }] }] };
 const call = (token: string, body: Record<string, unknown>) =>
   learningAction(fixture.services, token, { class_id: classId, ...body });
 const write = (action: string, extra: Record<string, unknown> = {}, id = lessonId) =>
@@ -101,6 +101,8 @@ test('lesson revisions save privately, discard, publish in place and preserve re
     assert.equal(answer.activity_attempt.lesson_revision, revision);
   }
   const report = await call(teacher, { action: 'report', lesson_id: lessonId });
+  assert.deepEqual(report.review_revisions[1].activities[0].items[0].choices, activity.items[0].choices);
+  assert.deepEqual(report.lesson.content.activities[0].items[0].choices, revised.activities[0].items[0].choices);
   assert.deepEqual(report.students.flatMap((student: any) => student.activity_attempts.map((row: any) => [row.lesson_revision, row.score])).sort(), [[1, 1], [2, 1]]);
   for (const [name, revision, title, activityTitle] of [
     ['started', 1, original.title, activity.title], ['new', 2, revised.title, revised.activities[0].title],

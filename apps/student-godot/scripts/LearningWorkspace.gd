@@ -1,4 +1,5 @@
 extends Control
+const GameWording := preload("res://scripts/GameWording.gd")
 ## Signed-in feature controller. Backend remains the sole owner of credentials.
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const AnswerDropdown := preload("res://scripts/AnswerDropdown.gd")
@@ -81,6 +82,8 @@ var report_date_from := ""
 var report_date_to := ""
 var _report_topic_focus: Dictionary = {}
 var _report_quick_view := ""
+var _report_assessment_id := ""
+var _report_outcome := ""
 var _report_overview_view := "summary"
 var _report_learner_return: Dictionary = {}
 var teacher_ui
@@ -497,7 +500,7 @@ func button(value: String, action: Callable, secondary := false, parent: Node = 
 func card(title: String, description: String, action := Callable(), cta := "", title_icon: Texture2D = null, cta_icon: Texture2D = null) -> Label:
 	if not teacher and Backend.offline_enabled():
 		for item in data.get("lessons", []):
-			if item.content.title == title:
+			if GameWording.publication_title(item.content) == title:
 				description = (description + "\n" + Backend.offline_store.status(item.id)).strip_edges()
 				break
 	var panel := PanelContainer.new()
@@ -1159,7 +1162,8 @@ func _render_content() -> void:
 	var teacher_password_page := teacher and route == TeacherPassword.ROUTE
 	focus = focus or teacher_password_page
 	focus = focus or route in ["home_class_picker", "game_create"]
-	var title := "Kumusta, " + str(Backend.profile.get("display_name", Backend.profile.get("first_name", "kaibigan"))) + "!"
+	var greeting_name := Backend.student_greeting_name()
+	var title := "Kumusta, %s!" % ("kaibigan" if greeting_name.is_empty() else greeting_name)
 	if route != "home":
 		title = {"classes":"Ang iyong klase", "lessons":"Mga aralin", "games":"Laro", "progress":"Ang aking progreso", "reports":"Pag-unlad ng klase", "profile":"Ang aking account", "editor":"Ihanda ang aralin", "preview":"Silip ng mag-aaral", "publish":"Ibahagi sa klase", "reader":"Oras ng pagbasa", "question":"Pili-salita", "review":"Balikan ang mga sagot", "overview":"Ang iyong aralin", "report_detail":"Tala ng mag-aaral"}.get(route, "Laro’t Wika")
 	if teacher and route != "home":
@@ -1252,7 +1256,7 @@ func _render_content() -> void:
 	var game_sync_needed := false
 	var footer_notes: Array[Node] = []
 	if _student_home():
-		student_ui.home_welcome()
+		student_ui.home_welcome(title)
 	elif not teacher:
 		if route == "lessons":
 			student_ui.compact_heading("Mga aralin", "")
@@ -1432,18 +1436,18 @@ func show_home() -> void:
 			var pages: int = item.content.pages.size()
 			var page_number := clampi(int(reading.page) + 1, 1, pages)
 			var cta := "Ituloy ang pagbasa" if task.resume else "Simulan ang pagbasa"
-			student_ui.mission(item.content.title, "Pahina %d sa %d" % [page_number, pages], func(): open_lesson(item, true), cta, "Pagbasa", true)
+			student_ui.mission(GameWording.publication_title(item.content), "Pahina %d sa %d" % [page_number, pages], func(): open_lesson(item, true), cta, "Pagbasa", true)
 		"questions":
 			var item: Dictionary = task.item
-			student_ui.mission(item.content.title, "Natapos mo na ang pagbasa.", func(): start_game(item), "Maglaro ng Pili-salita", "Pagtataya")
+			student_ui.mission(GameWording.publication_title(item.content), "Natapos mo na ang pagbasa.", func(): start_game(item), "Maglaro ng Pili-salita", "Pagtataya")
 		"activity":
 			var item: Dictionary = task.item
 			var activity: Dictionary = task.activity
 			var game_name: String = activity_ui.NAMES.get(activity.mode, activity.mode)
-			student_ui.mission(item.content.title, "Natapos mo na ang pagbasa.", func(): activity_ui.open(item, activity), "Maglaro ng " + game_name, "Gawain")
+			student_ui.mission(GameWording.publication_title(item.content), "Natapos mo na ang pagbasa.", func(): activity_ui.open(item, activity), "Maglaro ng " + game_name, "Gawain")
 		"game":
 			var item: Dictionary = task.item
-			student_ui.mission(item.content.title, "Ibinahaging laro ng iyong guro.", func(): open_lesson(item), "Tingnan ang laro", "Laro")
+			student_ui.mission(GameWording.publication_title(item.content), "Ibinahaging laro ng iyong guro.", func(): open_lesson(item), "Tingnan ang laro", "Laro")
 		"download":
 			var subject := "laro" if lessons.is_empty() else "aralin"
 			student_ui.home_panel("Kailangan pang i-download ang " + subject, "Kumonekta sa internet para makuha ang " + subject + ".", refresh, "Subukan muli")
@@ -1723,7 +1727,7 @@ func show_editor() -> void:
 		action.autowrap_mode = TextServer.AUTOWRAP_OFF
 	save.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_teacher_home_divider(body)
-	field("title", "Pamagat", str(editor.content.title))
+	field("title", "Pamagat", GameWording.publication_title(editor.content))
 	var details: VBoxContainer = teacher_ui.editor_section("Dagdag na detalye", "details", false, false)
 	_add_topic_field(details)
 	field("description", "Maikling paglalarawan", str(editor.content.description), true, details)
@@ -1979,7 +1983,7 @@ func finish_publication(result := {}) -> void:
 	editor = published_draft
 	teacher_ui.source_lesson = {}
 	var destination := "games" if editor.content.get("kind", "lesson") == "game" else "lessons"
-	teacher_ui.publication = {"lesson_id":editor.id,"title":editor.content.title,"class_name":selected_class.name,"return_to":destination,"is_revision":is_revision}
+	teacher_ui.publication = {"lesson_id":editor.id,"title":GameWording.publication_title(editor.content),"class_name":selected_class.name,"return_to":destination,"is_revision":is_revision}
 	route = "publication_done"
 	tab = 2
 	await refresh()
@@ -2132,7 +2136,7 @@ func show_overview() -> void:
 	if not teacher:
 		student_ui.overview()
 		return
-	card(lesson.content.title, str(lesson.content.description))
+	card(GameWording.publication_title(lesson.content), str(lesson.content.description))
 	label("%s pahina · %s" % [lesson.content.pages.size(),"May laro" if activity_ui.has_games(lesson.content) else "Pagbasa lamang"], 26, MUTED)
 	var reading := reading_for(lesson.id)
 	button("Basahin muli" if reading.complete else "Ituloy ang pagbasa", func():
@@ -2164,7 +2168,7 @@ func show_reader() -> void:
 		student_ui.reader(true)
 		return
 	var page_text := "Pahina %s sa %s" % [page+1,lesson.content.pages.size()]
-	label(lesson.content.title, 34, accent())
+	label(GameWording.publication_title(lesson.content), 34, accent())
 	label(page_text, 24, MUTED)
 	if preview and not teacher:
 		label("SILIP LAMANG · Walang itatalang pagbasa o puntos.", 22, accent())
@@ -2239,7 +2243,7 @@ func show_games() -> void:
 			continue
 		count += 1
 		var ready: bool = reading_for(item.id).complete
-		card("Pili-salita · " + item.content.title, "%s tanong · walang timer\n" % item.content.questions.size() + ("Handa nang sagutan" if ready else "Tapusin muna ang pagbasa"), func():
+		card("Pili-salita · " + GameWording.publication_title(item.content), "%s tanong · walang takdang oras\n" % item.content.questions.size() + ("Handa nang sagutan" if ready else "Tapusin muna ang pagbasa"), func():
 			if ready:
 				start_game(item)
 			else:
@@ -2326,7 +2330,7 @@ func show_question() -> void:
 		student_ui.game_prompt(q.prompt, "")
 	else:
 		var progress := "Tanong %s sa %s · %s nasagutan" % [question_index+1,lesson.content.questions.size(),attempt.get("answers", []).size()]
-		label(lesson.content.title, 30, accent())
+		label(GameWording.publication_title(lesson.content), 30, accent())
 		label(progress, 23, MUTED)
 		activity_progress(attempt.get("answers", []).size(), lesson.content.questions.size())
 		card(q.prompt, INSTRUCTIONS)
@@ -2413,7 +2417,7 @@ func submit_answer() -> void:
 func show_review() -> void:
 	if attempt.get("pending_sync", false):
 		if student_game_detail():
-			student_ui.game_heading(str(lesson.content.title))
+			student_ui.game_heading(GameWording.publication_title(lesson.content))
 			student_ui.game_saved_panel()
 			student_ui.game_result_back(shell.build_student_game_footer())
 		else:
@@ -2531,8 +2535,8 @@ func _show_achievement_cards(cards: VBoxContainer, catalog: Array, only_earned: 
 		awards[award.achievement_id] = award
 	var enlarged := not teacher and large_text
 	var groups := {
-		"reading":"Pagbasa", "activity":"Pili-salita", "flashcard":"Flashcards",
-		"story":"Pag-unawa sa Kuwento", "timed":"Oras-salita", "matching":"Pagtutugma",
+		"reading":"Pagbasa", "activity":"Pili-salita", "flashcard":GameWording.NAMES.flashcard,
+		"story":GameWording.NAMES.story, "timed":"Oras-salita", "matching":"Pagtutugma",
 		"sentence":"Pagbuo ng Pangungusap", "written":"Isulat ang Sagot",
 		"spoken":"Sabihin ang Sagot", "variety":"Iba’t Ibang Laro", "lesson_pair":"Basahin at Magsanay",
 	}
@@ -2628,7 +2632,7 @@ func show_progress() -> void:
 				assessment = "Pili-salita · Naka-save sa device, naghihintay ng sync"
 			else:
 				assessment = "Pili-salita · " + Presentation.score_text(int(result.score), int(result.total)) if result.get("complete",false) else "Pili-salita: hindi pa naitala"
-		card(item.content.title, ("Larong walang babasahin" if item.content.get("kind", "lesson") == "game" else ("Pagbasa: natapos" if reading.complete else "Pagbasa: hindi pa natapos")) + "\n" + assessment, func(): open_lesson(item), "Balikan ang aralin")
+		card(GameWording.publication_title(item.content), ("Larong walang babasahin" if item.content.get("kind", "lesson") == "game" else ("Pagbasa: natapos" if reading.complete else "Pagbasa: hindi pa natapos")) + "\n" + assessment, func(): open_lesson(item), "Balikan ang aralin")
 		for recorded in data.get("activity_attempts", []):
 			if recorded.lesson_id == item.id:
 				label(activity_summary(recorded), 25, MUTED)
@@ -2660,11 +2664,11 @@ func _report_is_learner() -> bool:
 
 func _report_activity_title() -> String:
 	if report.has("lesson"):
-		return str(report.lesson.content.title)
+		return GameWording.publication_title(report.lesson.content)
 	var id := str(_teacher_report_request.get("lesson_id", ""))
 	for item in data.get("lessons", []):
 		if str(item.id) == id:
-			return str(item.content.title)
+			return GameWording.publication_title(item.content)
 	return "Ulat ng aralin o laro"
 
 func _report_student_name(item: Dictionary) -> String:
@@ -2708,14 +2712,25 @@ func _show_report_activity() -> void:
 	var has_reading: bool = content.get("kind", "lesson") != "game"
 	var has_assessment := modes.any(func(mode): return mode not in ["flashcard", "typing"])
 	var has_practice := modes.any(func(mode): return mode in ["flashcard", "typing"])
-	var counts := {"": students.size(), "graded": 0, "missing": 0, "pending": 0, "ungraded": 0}
+	var assessments := _report_assessment_choices(content, students) if has_assessment else {}
+	if not _report_assessment_id.is_empty() and not assessments.has(_report_assessment_id):
+		_report_assessment_id = ""
+		_report_outcome = ""
+	var assessment_id := _report_assessment_id
+	if assessment_id.is_empty() and assessments.size() != 1:
+		_report_outcome = ""
+	if assessments.size() == 1:
+		assessment_id = str(assessments.keys()[0])
+	var counts := {"passed": 0, "failed": 0, "": students.size(), "graded": 0, "missing": 0, "pending": 0, "ungraded": 0}
 	var results: Array[Dictionary] = []
 	var completed := 0
 	var practiced := 0
 	for student in students:
-		var result := _report_assessment(student, report_mode)
+		var result := _report_assessment(student, report_mode, assessment_id)
 		results.append(result)
 		counts[result.status] += 1
+		if not result.outcome.is_empty():
+			counts[result.outcome] += 1
 		if result.status == "graded" and result.pending_sync:
 			counts.pending += 1
 		completed += int(student.reading != null and student.reading.complete)
@@ -2725,6 +2740,15 @@ func _show_report_activity() -> void:
 	if has_assessment:
 		_show_report_assessment_heading()
 		_report_assessment_filters(counts)
+		if assessments.size() > 1 and (_report_quick_view == "graded" or not _report_assessment_id.is_empty()):
+			var choices := [["", "Piliin ang pagtataya"]]
+			for id in assessments:
+				choices.append([id, assessments[id]])
+			_report_result_picker("ReportAssessmentPicker", "", choices, assessment_id)
+		if _report_quick_view == "graded" and not assessment_id.is_empty():
+			var outcomes := [["", "Lahat ng may marka · %d" % counts.graded],
+				["passed", "Pumasa · %d" % counts.passed], ["failed", "Hindi pumasa · %d" % counts.failed]]
+			_report_result_picker("ReportOutcomePicker", "Pasado ang 75% pataas", outcomes, _report_outcome)
 	var missing := "Walang tala sa napiling petsa" if not _report_date_label().is_empty() else "Walang tala"
 	_report_heading("Mga mag-aaral")
 	body.add_child(rows)
@@ -2736,6 +2760,8 @@ func _show_report_activity() -> void:
 				continue
 			if _report_quick_view != "pending" and result.status != _report_quick_view:
 				continue
+		if has_assessment and _report_quick_view == "graded" and not _report_outcome.is_empty() and result.outcome != _report_outcome:
+			continue
 		var statuses: Array[String] = []
 		var score := ""
 		if has_assessment:
@@ -2760,7 +2786,12 @@ func _show_report_activity() -> void:
 			render(), false, "", Color.TRANSPARENT, score)
 		row.name = "ReportStudentRow"
 	if rows.get_child_count() == 0:
-		teacher_ui.detail_note("Walang mag-aaral sa napiling katayuan.")
+		if _report_quick_view == "graded" and _report_outcome == "failed":
+			teacher_ui.detail_note("Walang mag-aaral na hindi pumasa sa pagtatayang ito.")
+		elif _report_quick_view == "graded" and _report_outcome == "passed":
+			teacher_ui.detail_note("Walang mag-aaral na pumasa sa pagtatayang ito.")
+		else:
+			teacher_ui.detail_note("Walang mag-aaral sa napiling katayuan.")
 	if has_reading or has_practice or has_assessment:
 		var summary: VBoxContainer = teacher_ui.detail_card("Progreso sa ulat", "Lahat ng mag-aaral sa ulat")
 		summary.get_parent().name = "ReportSummary"
@@ -2851,28 +2882,63 @@ func _report_assessment_filters(counts: Dictionary) -> void:
 	controls.resized.connect(update_layout)
 	update_layout.call()
 
+func _report_assessment_choices(content: Dictionary, students: Array) -> Dictionary:
+	var choices := {}
+	if report_mode in ["", "multiple_choice"] and not content.questions.is_empty():
+		choices["legacy-pili"] = "Pili-salita"
+	for activity in content.get("activities", []):
+		if activity.mode not in ["flashcard", "typing"] and report_mode in ["", activity.mode]:
+			choices[activity.id] = GameWording.display_title(activity.mode, str(activity.get("title", activity_ui.NAMES.get(activity.mode, activity.mode))))
+	# Older lesson revisions may have recorded assessments outside the current content.
+	for student in students:
+		for attempt in _report_assessment_attempts(student, report_mode):
+			var id := str(attempt.get("activity_id", "legacy-pili"))
+			if not choices.has(id):
+				var mode := str(attempt.get("mode", "multiple_choice"))
+				choices[id] = activity_ui.NAMES.get(mode, mode)
+	return choices
+
+func _report_result_picker(key: String, title: String, choices: Array, selected: String) -> void:
+	var picker := _report_filter_option(body, key, title, choices, selected)
+	picker.accessibility_name = "Piliin ang pagtataya" if title.is_empty() else title
+	target_buttons.append(picker)
+	picker.item_selected.connect(func(index: int):
+		var value := str(picker.get_item_metadata(index))
+		if key == "ReportAssessmentPicker":
+			_report_assessment_id = value
+			_report_outcome = ""
+		else:
+			_report_outcome = value
+		render()
+		var replacement := body.find_child(key, true, false) as Control
+		if replacement:
+			Motion.transfer_focus.call_deferred(replacement))
+
 func _select_report_quick_view(key: String, focus_name: String) -> void:
 	if _report_quick_view == key:
 		return
 	_report_quick_view = key
+	_report_outcome = ""
 	render()
 	var replacement := body.find_child(focus_name, true, false) as Control
 	if replacement:
 		Motion.transfer_focus.call_deferred(replacement)
 
-func _report_assessment_attempts(student: Dictionary, mode: String) -> Array:
+func _report_assessment_attempts(student: Dictionary, mode: String, assessment_id := "") -> Array:
 	var records: Array = student.get("activity_attempts", []).filter(func(activity):
 		return activity.get("kind") == "assessment" and (mode.is_empty() or activity.get("mode") == mode))
 	var legacy = student.get("attempt")
 	if legacy != null and mode in ["", "multiple_choice"] and not records.any(func(activity):
 		return activity.has("id") and activity.id == legacy.get("id")):
 		records.append(legacy)
+	if not assessment_id.is_empty():
+		return records.filter(func(record): return str(record.get("activity_id", "legacy-pili")) == assessment_id)
 	return records
 
-func _report_assessment(student: Dictionary, mode: String) -> Dictionary:
+func _report_assessment(student: Dictionary, mode: String, assessment_id := "") -> Dictionary:
 	var grades: Array[Dictionary] = []
 	var pending_sync := false
-	var records := _report_assessment_attempts(student, mode)
+	var records := _report_assessment_attempts(student, mode, assessment_id)
 	for record in records:
 		if record.get("pending_sync", false):
 			pending_sync = true
@@ -2888,7 +2954,11 @@ func _report_assessment(student: Dictionary, mode: String) -> Dictionary:
 		status = "pending"
 	elif not records.is_empty():
 		status = "ungraded"
-	return {"status": status, "grades": grades, "pending_sync": pending_sync}
+	var outcome := ""
+	if grades.size() == 1:
+		var grade := grades[0]
+		outcome = "passed" if grade.score * 100 >= grade.total * 75 else "failed"
+	return {"status": status, "grades": grades, "pending_sync": pending_sync, "outcome": outcome}
 
 func _report_grade_text(grade: Dictionary) -> String:
 	return "%d / %d" % [grade.score, grade.total]
@@ -3107,6 +3177,13 @@ func _valid_report_date(value: String) -> bool:
 		days[1] = 29
 	return day <= days[month - 1]
 
+func _report_publication_title(id: String, title: String) -> String:
+	if title in GameWording.OLD_TITLES.values():
+		for item in data.get("lessons", []):
+			if item.id == id and item.content.get("title") == title:
+				return GameWording.publication_title(item.content)
+	return title
+
 func _show_report_overview() -> void:
 	var publications: Array = report.get("publications", [])
 	var overview_unavailable: bool = report.get("overview_unavailable", false)
@@ -3143,7 +3220,7 @@ func _show_report_overview() -> void:
 	var rows: VBoxContainer = teacher_ui.detail_list()
 	body.add_child(rows)
 	for publication in visible_publications:
-		teacher_ui.detail_row(rows, str(publication.title), "", "", load_report.bind(publication))
+		teacher_ui.detail_row(rows, _report_publication_title(publication.id, publication.title), "", "", load_report.bind(publication))
 
 func _show_report_view_switcher() -> void:
 	var row := HBoxContainer.new()
@@ -3226,8 +3303,8 @@ func _show_learner_report() -> void:
 		for score in scores:
 			counts[score.lesson_id] = int(counts.get(score.lesson_id, 0)) + 1
 		for score in scores:
-			var detail := str(score.get("activity_title", "")) if counts[score.lesson_id] > 1 else ""
-			teacher_ui.detail_row(rows, str(score.title), detail, "", _open_learner_evidence.bind(score), false, "", Color.TRANSPARENT, _report_grade_text(score))
+			var detail := GameWording.display_title(str(score.get("mode", "")), str(score.get("activity_title", ""))) if counts[score.lesson_id] > 1 else ""
+			teacher_ui.detail_row(rows, _report_publication_title(score.lesson_id, score.title), detail, "", _open_learner_evidence.bind(score), false, "", Color.TRANSPARENT, _report_grade_text(score))
 	_show_report_milestones(report.get("milestones", []), false)
 
 func _show_report_milestones(milestones: Array, class_summary: bool) -> void:
@@ -3320,6 +3397,8 @@ func load_report(item: Dictionary) -> void:
 			_report_learner_return = {}
 		if route != "reports" or str(_teacher_report_request.get("lesson_id", "")) != str(item.get("id", "")):
 			_report_quick_view = ""
+			_report_assessment_id = ""
+			_report_outcome = ""
 		route = "reports"
 		tab = 3
 		await _teacher_load_report(payload)
@@ -3376,9 +3455,10 @@ func show_report_detail() -> void:
 		teacher_ui.detail_note("Bumalik sa ulat upang pumili ng mag-aaral.")
 		return
 	var evidence_mode := str(_teacher_report_request.get("mode", report_mode))
-	var result := _report_assessment(item, evidence_mode)
+	var assessment_id := _report_assessment_id if _report_learner_return.is_empty() else ""
+	var result := _report_assessment(item, evidence_mode, assessment_id)
 	var content: Dictionary = report.lesson.content
-	var reviewable := _report_assessment_attempts(item, evidence_mode).filter(func(attempt):
+	var reviewable := _report_assessment_attempts(item, evidence_mode, assessment_id).filter(func(attempt):
 		return not attempt.get("pending_sync", false) and attempt.get("answers", []).any(func(answer): return not answer.get("pending_sync", false)))
 	var has_assessment: bool = (evidence_mode in ["", "multiple_choice"] and not content.questions.is_empty()) or content.get("activities", []).any(func(activity):
 		return activity.mode not in ["flashcard", "typing"] and (evidence_mode.is_empty() or activity.mode == evidence_mode))
@@ -3389,7 +3469,7 @@ func show_report_detail() -> void:
 		var missing := "Walang tala sa napiling petsa" if not _report_date_label().is_empty() else "Walang tala"
 		assessment_card.add_child(shell.home_text(_report_assessment_text(result, missing), 27 if result.grades.size() == 1 and not result.pending_sync else 18, Color("443354"), 650))
 		if not reviewable.is_empty():
-			_show_report_answers(assessment_card, content, reviewable)
+			_show_report_answers(assessment_card, reviewable)
 	_report_heading("Naitalang gawain")
 	var rows := VBoxContainer.new()
 	rows.name = "ReportEvidence"
@@ -3412,7 +3492,7 @@ func show_report_detail() -> void:
 				var badge: VBoxContainer = teacher_ui.detail_card(definition.name, definition.description + "\n" + achievement_date(award))
 				badge.get_parent().reparent(achievements, false)
 
-func _show_report_answers(parent: VBoxContainer, content: Dictionary, attempts: Array) -> void:
+func _show_report_answers(parent: VBoxContainer, attempts: Array) -> void:
 	var answers := VBoxContainer.new()
 	answers.name = "ReportAnswers"
 	answers.add_theme_constant_override("separation", 8)
@@ -3422,6 +3502,8 @@ func _show_report_answers(parent: VBoxContainer, content: Dictionary, attempts: 
 	if large_text:
 		toggle.add_theme_font_size_override("font_size", 18)
 	for attempt in attempts:
+		var revision := int(attempt.get("lesson_revision", 1))
+		var content: Dictionary = report.lesson.content if revision == int(report.lesson.get("lesson_revision", 1)) else report.get("review_revisions", {}).get(str(revision), {})
 		var questions: Array = content.get("questions", [])
 		var title := "Pili-salita"
 		if attempt.has("activity_id"):
@@ -3429,7 +3511,7 @@ func _show_report_answers(parent: VBoxContainer, content: Dictionary, attempts: 
 			var matching: Array = content.get("activities", []).filter(func(entry): return entry.id == activity_id)
 			var activity: Dictionary = {} if matching.is_empty() else matching[0]
 			questions = activity.get("items", [])
-			title = str(activity.get("title", activity_ui.NAMES.get(attempt.mode, "Pagtataya")))
+			title = GameWording.display_title(attempt.mode, str(activity.get("title", activity_ui.NAMES.get(attempt.mode, "Pagtataya"))))
 		if attempts.size() > 1:
 			_report_heading(title, answers)
 		for index in attempt.answers.size():
@@ -3439,18 +3521,67 @@ func _show_report_answers(parent: VBoxContainer, content: Dictionary, attempts: 
 			var question := VBoxContainer.new()
 			answers.add_child(question)
 			_report_heading("Tanong " + str(index + 1), question)
-			var prompt := _report_answer_prompt(questions, answer, index)
+			var item := _report_answer_item(questions, answer, index, attempt.has("activity_id"))
+			var prompt := str(item.get("prompt", ""))
 			if not prompt.is_empty():
 				teacher_ui.detail_note(prompt, question)
+			var submitted := _report_answer_text(item, answer.get("response", answer.get("choice")))
+			if answer.get("timeout", false) and answer.get("response") == null:
+				submitted = "Walang sagot"
+			teacher_ui.detail_note("Sagot ng mag-aaral: " + (submitted if not submitted.is_empty() else "Hindi matukoy ang isinumiteng sagot."), question)
+			var solution := _report_correct_answer(item, answer)
+			teacher_ui.detail_note("Tamang sagot: " + (solution if not solution.is_empty() else "Hindi matukoy ang tamang sagot para sa pagtatangkang ito."), question)
 			feedback_card(answer, str(answer.get("explanation", ""))).reparent(question, false)
 
-func _report_answer_prompt(questions: Array, answer: Dictionary, index: int) -> String:
-	if answer.has("item_id"):
+func _report_answer_item(questions: Array, answer: Dictionary, index: int, activity: bool) -> Dictionary:
+	if activity:
 		for question in questions:
-			if question.get("id") == answer.item_id:
-				return str(question.get("prompt", ""))
-		return ""
-	return str(questions[index].get("prompt", "")) if index < questions.size() else ""
+			if answer.has("item_id") and question.get("id") == answer.item_id:
+				return question
+		return {}
+	return questions[index] if index < questions.size() else {}
+
+func _report_correct_answer(item: Dictionary, answer: Dictionary) -> String:
+	if answer.has("accepted"):
+		return "\n".join(answer.accepted)
+	if answer.has("verdicts"):
+		var pairs := {}
+		for verdict in answer.verdicts:
+			pairs[verdict.id] = verdict.solution
+		return _report_answer_text(item, pairs)
+	if answer.has("meaning"):
+		return str(answer.meaning)
+	return _report_answer_text(item, answer.get("solution", answer.get("correct_choice")))
+
+func _report_answer_text(item: Dictionary, value: Variant) -> String:
+	if value is String:
+		return value
+	if value is int or value is float:
+		var choices: Array = item.get("choices", [])
+		return str(choices[int(value)]) if int(value) == value and value >= 0 and value < choices.size() else ""
+	if value is Array:
+		var words := PackedStringArray()
+		for token_id in value:
+			var word := _report_option_text(item.get("tokens", []), token_id)
+			if word.is_empty():
+				return ""
+			words.append(word)
+		return " ".join(words)
+	if value is Dictionary:
+		var lines := PackedStringArray()
+		for left in item.get("left", []):
+			var right := _report_option_text(item.get("right", []), value.get(left.id))
+			if right.is_empty():
+				return ""
+			lines.append(str(left.text) + " → " + right)
+		return "\n".join(lines) if lines.size() == value.size() else ""
+	return ""
+
+func _report_option_text(options: Array, id: Variant) -> String:
+	for option in options:
+		if option.id == id:
+			return str(option.text)
+	return ""
 
 func show_profile() -> void:
 	if teacher:
@@ -3602,7 +3733,7 @@ func _show_teacher_home() -> void:
 			return first > second if first != second else str(a.get("id", "")) < str(b.get("id", "")))
 		var draft: Dictionary = drafts[0]
 		var game: bool = draft.content.get("kind", "lesson") == "game"
-		var title := str(draft.content.get("title", "")).strip_edges()
+		var title := GameWording.publication_title(draft.content).strip_edges()
 		if title.is_empty():
 			title = "Larong walang pamagat" if game else "Araling walang pamagat"
 		var pages: int = draft.content.get("pages", []).size()
@@ -3781,7 +3912,7 @@ func show_teacher_games() -> void:
 	for draft in game_drafts:
 		var is_published: bool = draft.get("published", false)
 		var list := shared if is_published else drafts
-		var row: VBoxContainer = teacher_ui.detail_row(list, draft.content.title, "Silipin bilang mag-aaral" if is_published else "Ituloy ang draft", "games", edit_draft.bind(draft))
+		var row: VBoxContainer = teacher_ui.detail_row(list, GameWording.publication_title(draft.content), "Silipin bilang mag-aaral" if is_published else "Ituloy ang draft", "games", edit_draft.bind(draft))
 		if is_published:
 			_style_teacher_home_utility(button("Kopyahin sa bagong draft", teacher_ui.copy_to_draft.bind(draft, "games"), true, row))
 	drafts.get_parent().visible = drafts.get_child_count() > 0
@@ -3799,7 +3930,7 @@ func new_game(mode: String) -> void:
 	preview_return = ""
 	publish_approved = false
 	editor = {"id":_uuid(),"version":0,"published":false,"content":{"kind":"game","schema_version":2,"title":activity_ui.NAMES[mode],"description":"","pages":[],"glossary":[],"questions":[],"activities":[]}}
-	activity_editor.activity = {"id":"game-"+_uuid().substr(0,8),"mode":mode,"title":activity_ui.NAMES[mode],"instructions":activity_ui.SPOKEN_INSTRUCTIONS if mode == "spoken_answer" else "Basahin at kumpirmahin ang sagot.","items":[activity_editor.new_item(mode)]}
+	activity_editor.activity = {"id":"game-"+_uuid().substr(0,8),"mode":mode,"title":activity_ui.NAMES[mode],"instructions":GameWording.default_instructions(mode, "Basahin at kumpirmahin ang sagot."),"items":[activity_editor.new_item(mode)]}
 	activity_editor.item_index = 0
 	dirty = true
 	route = "activity_editor"
@@ -3822,6 +3953,8 @@ func _clear_teacher_cache() -> void:
 	_teacher_report_views.clear()
 	_report_topic_focus = {}
 	_report_quick_view = ""
+	_report_assessment_id = ""
+	_report_outcome = ""
 	_report_overview_view = "summary"
 	_report_learner_return = {}
 	report_mode = ""
@@ -4102,7 +4235,7 @@ func _teacher_transport(payload: Dictionary) -> Dictionary:
 		return response
 	var publications: Array[Dictionary] = []
 	for lesson_item in workspace.lessons:
-		publications.append({"id":lesson_item.id, "title":lesson_item.content.title})
+		publications.append({"id":lesson_item.id, "title":GameWording.publication_title(lesson_item.content)})
 	publications.sort_custom(func(a: Dictionary, b: Dictionary): return a.title.naturalnocasecmp_to(b.title) < 0)
 	return {"publications":publications, "overview_unavailable":true}
 
@@ -4295,6 +4428,8 @@ func _teacher_save_class_view() -> void:
 		_teacher_report_views[str(selected_class.id)] = {"mode":report_mode, "completion":report_completion, "student":report_student, "topic":report_topic, "date_from":report_date_from, "date_to":report_date_to, "request":_teacher_report_request.duplicate(true)}
 		_teacher_report_views[str(selected_class.id)]["topic_focus"] = _report_topic_focus.duplicate()
 		_teacher_report_views[str(selected_class.id)]["quick_view"] = _report_quick_view
+		_teacher_report_views[str(selected_class.id)]["assessment_id"] = _report_assessment_id
+		_teacher_report_views[str(selected_class.id)]["outcome"] = _report_outcome
 		_teacher_report_views[str(selected_class.id)]["overview_view"] = _report_overview_view
 
 func _teacher_restore_class_view() -> void:
@@ -4307,6 +4442,8 @@ func _teacher_restore_class_view() -> void:
 	report_date_to = view.get("date_to", "")
 	_report_topic_focus = view.get("topic_focus", {}).duplicate()
 	_report_quick_view = view.get("quick_view", "")
+	_report_assessment_id = view.get("assessment_id", "")
+	_report_outcome = view.get("outcome", "")
 	_report_overview_view = view.get("overview_view", "summary")
 	_report_learner_return = {}
 	_teacher_report_request = view.get("request", {}).duplicate(true)

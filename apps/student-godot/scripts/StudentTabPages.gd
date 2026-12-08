@@ -19,9 +19,8 @@ func account_heading() -> void:
 func profile() -> void:
 	w.body.add_theme_constant_override("separation", 9)
 	var person: Dictionary = Backend.profile
-	var name_value := str(person.get("display_name", "")).strip_edges()
-	if name_value.is_empty():
-		name_value = ("%s %s" % [person.get("first_name", ""), person.get("last_name", "")]).strip_edges()
+	var name_value := Backend.student_enrolled_name()
+	var nickname := str(person.get("nickname", ""))
 	var avatar := str(person.get("avatar_id", DEFAULT_AVATAR))
 	if not AVATARS.has(avatar):
 		avatar = DEFAULT_AVATAR
@@ -42,9 +41,12 @@ func profile() -> void:
 	details.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	details.alignment = BoxContainer.ALIGNMENT_CENTER
 	line.add_child(details)
-	var display_name := copy(details, name_value if not name_value.is_empty() else "Mag-aaral", 24, HOME_INK)
+	copy(details, "Pangalan sa talaan", 15, HOME_MUTED)
+	var display_name := copy(details, name_value if not name_value.is_empty() else "Walang nakatalang pangalan", 24, HOME_INK)
 	display_name.name = "AkoDisplayName"
 	display_name.add_theme_font_override("font", HEADING.font("heading", 2.0))
+	if not nickname.is_empty():
+		copy(details, "Palayaw: " + nickname, 16, HOME_INK)
 	var classroom_name := str(classroom.get("name", "")).strip_edges()
 	copy(details, "Klase: " + classroom_name if not classroom_name.is_empty() else "Wala pang klase", 16, HOME_MUTED)
 	var edit := _entry_action(details, "I-edit ang profile", func(): pass)
@@ -64,7 +66,7 @@ func profile() -> void:
 	var name_tools := VBoxContainer.new()
 	name_tools.add_theme_constant_override("separation", 8)
 	editor.add_child(name_tools)
-	_name_editor(name_tools, name_value)
+	_name_editor(name_tools, nickname)
 	_avatar_picker(editor, avatar, name_tools)
 	_account_row(editor, "Isara ang pag-edit", func(): _set_profile_editor(false), null).name = "AkoCloseProfileEditor"
 
@@ -366,9 +368,9 @@ func _name_editor(parent: VBoxContainer, saved: String) -> void:
 	var editor := VBoxContainer.new()
 	editor.name = "AkoNameEditor"
 	editor.add_theme_constant_override("separation", 8)
-	var edit: Button = w.button("Palitan ang pangalan", func():
+	var edit: Button = w.button("Magdagdag ng palayaw" if saved.is_empty() else "Palitan ang palayaw", func():
 		editor.show()
-		var field: LineEdit = w.edit_fields["display_name"]
+		var field: LineEdit = w.edit_fields["nickname"]
 		field.grab_focus()
 		field.caret_column = field.text.length()
 		w.shell.scroll.ensure_control_visible.call_deferred(field), true, parent)
@@ -376,22 +378,13 @@ func _name_editor(parent: VBoxContainer, saved: String) -> void:
 	parent.add_child(editor)
 	editor.visibility_changed.connect(func(): edit.visible = not editor.visible)
 	var operation: Dictionary = w.native_accounts.operation
-	var recovering: bool = operation.get("action", "") == "update_student_profile"
-	var field: LineEdit = w.field("display_name", "Pangalang ipapakita", str(operation.get("display_name", saved)), false, editor, false)
+	var recovering: bool = operation.get("action", "") == "update_student_nickname"
+	var field: LineEdit = w.field("nickname", "Palayaw", str(operation.get("nickname", saved)), false, editor, false)
 	field.max_length = 120
-	var feedback := copy(editor, "Maglagay ng pangalang ipapakita.", 15, Color("93443d"))
-	feedback.name = "NameFeedback"
-	feedback.hide()
+	copy(editor, "Opsyonal. Iwanang blangko para gamitin ang pangalan sa talaan.", 15, HOME_MUTED)
 	field.text_changed.connect(func(value: String):
-		feedback.hide()
 		w.dirty = value.strip_edges() != saved)
-	var submit: Button = _entry_action(editor, "I-save ang pangalan", func():
-		if field.text.strip_edges().is_empty():
-			feedback.show()
-			field.grab_focus()
-			w.shell.scroll.ensure_control_visible.call_deferred(feedback)
-		else:
-			w.native_accounts.save_profile())
+	var submit: Button = _entry_action(editor, "I-save ang palayaw", w.native_accounts.save_nickname)
 	submit.name = "AkoSaveName"
 	field.text_submitted.connect(func(_value: String):
 		if not submit.disabled:
@@ -402,7 +395,6 @@ func _name_editor(parent: VBoxContainer, saved: String) -> void:
 			return
 		w.dirty = false
 		field.text = saved
-		feedback.hide()
 		editor.hide()
 		Motion.transfer_focus(edit), true, editor).name = "AkoCancelName"
 	editor.visible = recovering
@@ -427,7 +419,7 @@ func _connection_status() -> void:
 		return
 	var status := section("Koneksyon")
 	if store.offline:
-		copy(status, "Offline. Kumonekta para palitan ang pangalan o password.")
+		copy(status, "Offline. Kumonekta para palitan ang palayaw o password.")
 	if pending_count > 0:
 		copy(status, "%s gawain ang naghihintay na ma-sync." % pending_count)
 	for conflict in conflicts:

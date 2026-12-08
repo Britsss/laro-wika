@@ -6,7 +6,7 @@ TABS = {
     "Aralin": "lessons lessons-empty lessons-bookmark lessons-sequence overview overview-done reader reader-large reader-last glossary definition narration-preparing narration-speaking narration-unavailable narration-failed narration-muted narration-microphone read-aloud pending-save speech-idle speech-disclosure speech-permission speech-preparing speech-listening speech-processing speech-result speech-denied speech-timeout speech-silence speech-audio speech-recognizer speech-busy speech-unavailable",
     "Laro": "gallery-locked gallery-ready gallery-empty standalone-ready legacy-question legacy-selected legacy-feedback legacy-review legacy-answers game-answer-correct game-answer-wrong story-passage-closed typed-answer-keyboard dictation-consent dictation-permission dictation-preparing dictation-listening dictation-processing dictation-transcript dictation-denied dictation-unavailable narration-instructions flash-revealed flash-cards paused time-expired session-recovery game-resume-ready game-result-ready untimed pending-result pending-legacy legacy-feedback-pending activity-pending-answer offline-timed offline-missing",
     "Progreso": "progress progress-empty progress-records progress-assessment-sync progress-offline badges achievement-notice achievement-backfill badges-unavailable",
-    "Ako": "profile profile-name-required profile-name-saved profile-large profile-reduced profile-muted audio-settings profile-help account-password password-validation password-current-incorrect password-keyboard password-saved profile-signout offline-exit",
+    "Ako": "profile profile-nickname-optional profile-nickname-saved profile-large profile-reduced profile-muted audio-settings profile-help account-password password-validation password-current-incorrect password-keyboard password-saved profile-signout offline-exit",
 }
 CONDITIONS = {
     "Empty": "home-empty home-no-class lessons-empty gallery-empty progress-empty",
@@ -28,9 +28,9 @@ CONDITIONS = {
     "Practice": "untimed",
     "Confirmation": "speech-disclosure profile-signout offline-exit",
     "Settings": "profile-large profile-reduced profile-muted audio-settings profile-help account-password",
-    "Validation": "profile-name-required password-validation password-current-incorrect",
+    "Validation": "password-validation password-current-incorrect",
     "Keyboard": "typed-answer-keyboard password-keyboard",
-    "Success": "profile-name-saved password-saved achievement-notice",
+    "Success": "profile-nickname-saved password-saved achievement-notice",
 }
 GAME_CONDITIONS = {
     "ready": "Ready", "play": "Playing", "selected": "Playing", "feedback": "Feedback",

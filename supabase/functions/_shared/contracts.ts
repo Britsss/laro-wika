@@ -34,8 +34,14 @@ export function validateRoster(input: unknown): { rows: RosterRow[]; issues: Row
   return { rows, issues };
 }
 export function assertPassword(password: unknown): asserts password is string {
-  if (typeof password !== 'string' || [...password].length < 15 || new TextEncoder().encode(password).length > 72)
-    throw new AppError(400, 'invalid_password', 'Gumamit ng hindi bababa sa 15 karakter at hanggang 72 byte.');
+  let message = '';
+  if (typeof password !== 'string' || [...password].length < 8) message = 'Gumamit ng hindi bababa sa 8 karakter.';
+  else if (new TextEncoder().encode(password).length > 72) message = 'Hanggang 72 byte lang ang password.';
+  else if (!/[A-Z]/.test(password)) message = 'Magdagdag ng malaking titik (A–Z).';
+  else if (!/[a-z]/.test(password)) message = 'Magdagdag ng maliit na titik (a–z).';
+  else if (!/[0-9]/.test(password)) message = 'Magdagdag ng isang numero (0–9).';
+  else if (!/[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]/.test(password)) message = 'Magdagdag ng simbolo gaya ng ! o #.';
+  if (message) throw new AppError(400, 'invalid_password', message);
 }
 export function requireUuid(value: unknown): string {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))

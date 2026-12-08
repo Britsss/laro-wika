@@ -8,7 +8,6 @@ const GREEN := Color("39734b")
 const INK := Color("3f3547")
 const MUTED := Color("746b79")
 const PAPER := Color("fffaf0")
-const PASSWORD_MIN_HINT := "Gumamit ng %d karakter o higit pa." % Backend.NEW_PASSWORD_MIN_CHARACTERS
 
 var screen := "landing"
 var fields: Dictionary = {}
@@ -751,7 +750,7 @@ func show_password_change() -> void:
 		_field("current", "Temporary password", true).text_submitted.connect(func(_text): _submit_password())
 	var replacement := _field("replacement", "Bagong password", true)
 	replacement.text_submitted.connect(func(_text): _submit_password())
-	_student_hint(PASSWORD_MIN_HINT, fields.replacement)
+	_student_hint(Backend.NEW_PASSWORD_HINT, fields.replacement)
 	var confirmation := _field("confirmation", "Ulitin ang bagong password", true)
 	confirmation.text_submitted.connect(func(_text): _submit_password())
 	_student_action("I-save at magpatuloy", _submit_password, StudentEntryButton.FORWARD)
@@ -760,11 +759,6 @@ func show_password_change() -> void:
 	_student_link("Kailangan ng tulong?", _show_help)
 	var first_field: LineEdit = fields.get("current", replacement)
 	first_field.grab_focus()
-
-func _entry_password_error(password: String) -> String:
-	if password.to_utf8_buffer().size() > Backend.NEW_PASSWORD_MAX_BYTES:
-		return "Hanggang %d byte lang ang password. Paikliin ito kung may emoji o iba pang espesyal na karakter." % Backend.NEW_PASSWORD_MAX_BYTES
-	return PASSWORD_MIN_HINT
 
 func _submit_password() -> void:
 	if busy:
@@ -776,8 +770,9 @@ func _submit_password() -> void:
 	var errors := {}
 	if current.is_empty():
 		errors.current = "Ilagay ang temporary password mula sa guro."
-	if not Backend.new_password_valid(replacement):
-		errors.replacement = _entry_password_error(replacement)
+	var password_error := Backend.new_password_error(replacement)
+	if not password_error.is_empty():
+		errors.replacement = password_error
 	elif current == replacement:
 		errors.replacement = "Pumili ng password na iba sa temporary password."
 	if fields.confirmation.text.is_empty():
@@ -1070,7 +1065,7 @@ func show_teacher_password(recovery: bool) -> void:
 		_teacher_summary()
 		get_node("EntryFrame").hide_while_typing(content.get_children().slice(summary_start))
 	_field("replacement", "Bagong password" if recovery else "Password", true).text_submitted.connect(func(_value): _teacher_password_next())
-	_teacher_hint(PASSWORD_MIN_HINT, fields.replacement)
+	_teacher_hint(Backend.NEW_PASSWORD_HINT, fields.replacement)
 	_field("confirmation", "Ulitin ang password", true).text_submitted.connect(func(_value): _teacher_password_next())
 	_button("I-save ang password" if recovery else "Gumawa ng account", _teacher_password_next)
 	if not recovery:
@@ -1081,8 +1076,9 @@ func _teacher_password_next() -> void:
 		return
 	var password := str(fields.replacement.text)
 	var errors := {}
-	if not Backend.new_password_valid(password):
-		errors.replacement = _entry_password_error(password)
+	var password_error := Backend.new_password_error(password)
+	if not password_error.is_empty():
+		errors.replacement = password_error
 	if fields.confirmation.text.is_empty() or password != fields.confirmation.text:
 		errors.confirmation = "Hindi magkapareho ang dalawang password."
 	if not _teacher_validate(errors):

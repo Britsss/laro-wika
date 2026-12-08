@@ -16,7 +16,7 @@ func _run() -> void:
 	root.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	root.size = Vector2i(390, 844)
 	var backend := root.get_node("Backend")
-	backend.profile = {"display_name":"Maya Santos", "username":"fictional.student", "avatar_id":"mariella"}
+	backend.profile = {"display_name":"Old alias", "first_name":"Maya", "last_name":"Santos", "username":"fictional.student", "avatar_id":"mariella"}
 	backend.classroom = {"id":"example", "name":"Venus", "code":"BUKAS6"}
 	var workspace = load("res://tests/student_reading_fixture.gd").new()
 	root.add_child(workspace)
@@ -94,11 +94,30 @@ func _account_flows(workspace, backend) -> void:
 	workspace.find_child("AkoEditProfile", true, false).pressed.emit()
 	check(workspace.student_ui.profile_editor_open(), "Profile editing opens within Ako.")
 	workspace.find_child("AkoEditName", true, false).pressed.emit()
-	var field := workspace.edit_fields.display_name as LineEdit
-	field.text = "Maya de los Santos y Villanueva"
+	var field := workspace.edit_fields.nickname as LineEdit
+	check(field.text.is_empty() and backend.student_greeting_name() == "Maya Santos", "Legacy display names do not replace the roster name.")
+	field.text = "  Mia  "
 	field.text_changed.emit(field.text)
+	workspace.fail_nickname_save = true
 	workspace.find_child("AkoSaveName", true, false).pressed.emit()
-	check(backend.profile.display_name == field.text and workspace.student_ui.profile_editor_open(), "Name save updates the identity and keeps the editing options available.")
+	check(backend.student_greeting_name() == "Maya Santos", "An unconfirmed save preserves the greeting.")
+	workspace.fail_nickname_save = false
+	root.get_node("Notifications").reset()
+	await workspace.native_accounts.retry_operation()
+	check(backend.student_greeting_name() == "Mia" and workspace.find_child("AkoDisplayName", true, false).text == "Maya Santos", "The saved nickname personalizes the greeting and preserves the enrolled name.")
+	root.get_node("Notifications").reset()
+	workspace.route = "home"
+	workspace.tab = 0
+	workspace.render()
+	var welcome = workspace.find_child("HomeWelcome", true, false)
+	check(welcome != null and welcome.find_children("*", "Label", true, false).any(func(label): return label.text == "Kumusta, Mia!" and label.is_visible_in_tree()), "Home visibly greets the learner by nickname.")
+	workspace.route = "profile"
+	workspace.tab = 4
+	workspace.render()
+	workspace.find_child("AkoEditName", true, false).pressed.emit()
+	workspace.edit_fields.nickname.text = ""
+	workspace.find_child("AkoSaveName", true, false).pressed.emit()
+	check(backend.student_greeting_name() == "Maya Santos" and backend.profile.display_name == "Old alias", "Clearing a nickname restores the enrolled name without modifying legacy data.")
 	root.get_node("Notifications").reset()
 	workspace.find_child("AkoChangeAvatar", true, false).pressed.emit()
 	for id in ["christian", "irah", "jeremia", "lein", "mariella", "addie"]:

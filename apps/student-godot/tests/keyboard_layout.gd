@@ -248,7 +248,9 @@ func workspace_checks() -> void:
 	workspace.render()
 	await settle()
 	keyboard._set_test_height(300)
-	await show_field(workspace.edit_fields.display_name, workspace.shell.scroll, "student profile name is visible")
+	workspace.find_child("AkoEditProfile", true, false).pressed.emit()
+	workspace.find_child("AkoEditName", true, false).pressed.emit()
+	await show_field(workspace.edit_fields.nickname, workspace.shell.scroll, "student nickname is visible")
 	check(not workspace.shell.tabs.is_visible_in_tree(), "student tabs are hidden while editing")
 	workspace.selected_class = {"id":"keyboard-class","name":"Fictional class","active":true}
 	workspace.lesson = {"id":"keyboard-lesson","content":{"title":"Sample lesson"}}

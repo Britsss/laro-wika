@@ -1,7 +1,7 @@
 import { mkdir,readFile,writeFile } from 'node:fs/promises';
 export function authPatch(confirmation:string,recovery:string,enableCompromisedPasswords=false) {
  if(!confirmation.includes('{{ .Token }}')||!recovery.includes('{{ .Token }}'))throw new Error('Both templates must show the code.');
- return {site_url:'https://larotwika.freedev.app/',disable_signup:false,mailer_autoconfirm:false,password_min_length:15,password_required_characters:'',
+ return {site_url:'https://larotwika.freedev.app/',disable_signup:false,mailer_autoconfirm:false,password_min_length:8,password_required_characters:"abcdefghijklmnopqrstuvwxyz:ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789:!@#$%^&*()_+-=[]{};'\\\\:\"|<>?,./`~",
   ...(enableCompromisedPasswords?{password_hibp_enabled:true}:{}),mailer_otp_length:8,mailer_otp_exp:600,smtp_max_frequency:60,
   mailer_subjects_confirmation:'Patunayan ang iyong Laro’t Wika email',mailer_subjects_recovery:'Ibalik ang iyong Laro’t Wika access',
   mailer_templates_confirmation_content:confirmation,mailer_templates_recovery_content:recovery};

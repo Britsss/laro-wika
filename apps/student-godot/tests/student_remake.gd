@@ -197,14 +197,11 @@ func run() -> void:
 	await capture("progress-zero-and-practice")
 	ws.route = "profile"
 	ws.render()
+	ws.find_child("AkoEditProfile", true, false).pressed.emit()
 	ws.find_child("AkoEditName", true, false).pressed.emit()
-	ws.edit_fields.display_name.text = " "
-	for target in ws.target_buttons:
-		if target.text == "I-save ang pangalan":
-			target.pressed.emit()
-	check(ws.find_child("NameFeedback",true,false).visible,"Empty name has inline feedback")
-	check(ws.native_accounts.operation.is_empty(),"Invalid name does not start an account write")
-	await capture("profile-inline-validation")
+	check(ws.edit_fields.nickname.text.is_empty(), "A new account can leave the nickname blank")
+	check(text_in(ws, "Iwanang blangko"), "Ako explains how to clear the nickname")
+	await capture("profile-optional-nickname")
 	ws.clear_achievement_state()
 	check(ws.student_ui.expanded.is_empty(),"Private disclosure identities clear with session state")
 	ws.teacher = true

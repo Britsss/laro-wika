@@ -23,19 +23,28 @@ before(async () => {
 after(async () => f?.db.close());
 test('profile defaults, readiness, ownership, receipts and immutable roster fields', async () => {
   assert.equal((await account(token, { action: 'me' })).profile.display_name, 'Fictional Learner');
-  const body = { action: 'update_student_profile', display_name: '  Kaibigang Addie  ', operation_id: crypto.randomUUID(), student_id: 'ignored', first_name: 'Forbidden' };
+  const body = { action: 'update_student_nickname', nickname: '  Kaibigang Addie  ', operation_id: crypto.randomUUID(), student_id: 'ignored', first_name: 'Forbidden' };
   await assert.rejects(() => account(token, body));
-  await f.services.store.update('lw_students', { id: studentId }, { must_change_password: false, enrollment_confirmed: true });
-  assert.deepEqual(await account(token, body), { display_name: 'Kaibigang Addie' });
-  assert.deepEqual(await account(token, body), { display_name: 'Kaibigang Addie' });
-  await assert.rejects(() => account(token, { ...body, display_name: 'Changed' }));
+  await f.services.store.update('lw_students', { id: studentId }, { must_change_password: false, enrollment_confirmed: true, display_name: 'Legacy alias' });
+  assert.deepEqual(await account(token, body), { nickname: 'Kaibigang Addie' });
+  assert.deepEqual(await account(token, body), { nickname: 'Kaibigang Addie' });
+  await assert.rejects(() => account(token, { ...body, nickname: 'Changed' }));
   await assert.rejects(() => account(f.teacherToken, body));
   await assert.rejects(() => account(f.otherToken, body));
-  for (const name of ['', 'x'.repeat(121), 'bad\nname'])
-    await assert.rejects(() => account(token, { ...body, operation_id: crypto.randomUUID(), display_name: name }));
+  for (const name of [null, 'x'.repeat(121), 'bad\nname'])
+    await assert.rejects(() => account(token, { ...body, operation_id: crypto.randomUUID(), nickname: name }));
   const profile = (await account(token, { action: 'me' })).profile;
   assert.equal(profile.first_name, 'Fictional'); assert.equal(profile.username, 'native.student');
-  assert.equal(profile.display_name, 'Kaibigang Addie');
+  assert.equal(profile.display_name, 'Fictional Learner');
+  assert.equal(profile.nickname, 'Kaibigang Addie');
+  const roster = await account(f.teacherToken, { action: 'students', class_id: classId });
+  const learner = roster.students.find((row: any) => row.id === studentId);
+  assert.equal(learner.display_name, 'Fictional Learner');
+  assert.equal(learner.nickname, undefined);
+  await assert.rejects(() => account(token, { action: 'update_student_profile', display_name: 'Replacement', operation_id: crypto.randomUUID() }));
+  assert.deepEqual(await account(token, { ...body, nickname: '   ', operation_id: crypto.randomUUID() }), { nickname: '' });
+  assert.equal((await account(token, { action: 'me' })).profile.nickname, '');
+  assert.equal((await f.services.store.one('lw_students', { id: studentId }))!.display_name, 'Legacy alias');
   await f.db.exec('set role authenticated');
   await assert.rejects(() => f.db.exec(`select public.lw_update_student_profile('${studentId}',1,'{}')`));
   await assert.rejects(() => f.db.exec(`update public.lw_students set display_name='Bypass'`));
@@ -96,7 +105,7 @@ test('standalone structural rules reject mixed content and keep legacy reading r
   assert.throws(() => validateLesson({ ...base, kind: 'unknown' }, true));
   assert.ok(validateLesson(base, true).pages.length);
 });
-test('cast avatars persist across student sessions and only update the signed-in student', async () => {
+test('avatars and shared nicknames persist across sign-in while teacher reports retain distinct enrolled names', async () => {
   const rosterId = crypto.randomUUID();
   await account(f.teacherToken, { action: 'prepare_roster', operation_id: rosterId, class_id: classId,
     rows: [{ username: 'avatar.student', first_name: 'Test', last_name: 'Avatar' }] });
@@ -125,8 +134,20 @@ test('cast avatars persist across student sessions and only update the signed-in
   assert.deepEqual(await account(studentToken, selection), { avatar_id: 'addie' });
   await assert.rejects(() => account(studentToken, { ...selection, avatar_id: 'irah' }), { code: 'operation_conflict' });
 
+  for (const t of [token, studentToken])
+    await account(t, { action: 'update_student_nickname', nickname: 'Mia', operation_id: crypto.randomUUID() });
+  const { students } = await account(f.teacherToken, { action: 'students', class_id: classId });
+  const { learner_list } = await learning(f.teacherToken, { action: 'report' });
+  for (const rows of [students, learner_list]) {
+    for (const [id, name] of [[studentId, 'Fictional Learner'], [student.id, 'Test Avatar']]) {
+      const row = rows.find((entry: any) => entry.id === id);
+      assert.equal(row.first_name + ' ' + row.last_name, name);
+      assert.equal(row.nickname, undefined);
+    }
+  }
   const secondToken = await login();
   const refreshed = (await account(secondToken, { action: 'me' })).profile;
+  assert.equal(refreshed.nickname, 'Mia');
   assert.equal(refreshed.avatar_id, 'addie');
   assert.equal(refreshed.display_name, student.display_name);
   assert.equal(refreshed.class_id, student.class_id);

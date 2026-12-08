@@ -49,7 +49,7 @@ async function ownClass(s: Services, teacher: string, classId: string) {
 }
 function studentView(row: RecordData) {
   return { id: row.id, class_id: row.class_id, username: row.username, first_name: row.first_name,
-    last_name: row.last_name, display_name: row.display_name ?? `${row.first_name} ${row.last_name}`,
+    last_name: row.last_name, display_name: `${row.first_name} ${row.last_name}`,
     status: row.status, must_change_password: row.must_change_password, enrollment_confirmed: row.enrollment_confirmed };
 }
 async function setPasswordConfirmed(s: Services, accountId: string, authId: string, password: string, version: number) {
@@ -86,17 +86,19 @@ export async function accountAction(s: Services, token: string, body: RecordData
   if (body.action === 'me') {
     if (who.role === 'teacher') return { role: 'teacher', profile: { id: who.profile.id, display_name: who.profile.display_name, email: who.user.email } };
     const classroom = await s.store.one('lw_classes', { id: who.profile.class_id });
-    return { role: 'student', profile: { ...studentView(who.profile), avatar_id: who.profile.avatar_id ?? 'mariella' }, enrollment_confirmed: who.profile.enrollment_confirmed,
+    return { role: 'student', profile: { ...studentView(who.profile), nickname: who.profile.nickname ?? '', avatar_id: who.profile.avatar_id ?? 'mariella' }, enrollment_confirmed: who.profile.enrollment_confirmed,
       class: who.profile.enrollment_confirmed ? { id: classroom!.id, name: classroom!.name, active: classroom!.active, code: classroom!.code } : null };
   }
   if (body.action === 'onboard_teacher' && who.role === 'teacher') return { role: 'teacher', profile: who.profile };
-  if (body.action === 'update_student_profile') {
+  if (body.action === 'update_student_profile')
+    throw new AppError(400, 'display_name', 'I-update ang app para makapagtakda ng palayaw.');
+  if (body.action === 'update_student_nickname') {
     if (who.role !== 'student' || who.profile.must_change_password || !who.profile.enrollment_confirmed) throw denied();
-    const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
-    if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name))
-      throw new AppError(400, 'display_name', 'Gumamit ng pangalang may 1–120 character.');
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : null;
+    if (nickname === null || [...nickname].length > 120 || /[\x00-\x1f\x7f]/.test(nickname))
+      throw new AppError(400, 'nickname', 'Hanggang 120 karakter ang palayaw. Gumamit ng iisang linya.');
     return await s.store.rpc('lw_update_student_profile', { p_actor: who.user.id, p_version: who.profile.password_version,
-      p_body: { action: body.action, display_name: name, operation_id: requireUuid(body.operation_id) } });
+      p_body: { action: body.action, nickname, operation_id: requireUuid(body.operation_id) } });
   }
   if (body.action === 'update_student_avatar') {
     if (who.role !== 'student' || who.profile.must_change_password || !who.profile.enrollment_confirmed) throw denied();

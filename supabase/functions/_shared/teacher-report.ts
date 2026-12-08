@@ -255,5 +255,22 @@ export async function teacherReport(store: Store, classId: string, body: RecordD
     awards.push(...batch);
   }
   achievement_catalog.sort((a, b) => a.sort_order - b.sort_order);
-  return { lesson, achievement_catalog, students: awards };
+  // Choice indexes, pair IDs and word tokens only have meaning within the graded revision.
+  const historical = new Set<number>();
+  for (const student of rows) {
+    for (const attempt of [student.attempt, ...student.activity_attempts]) {
+      if (!attempt?.answers?.length || attempt.kind === 'practice') continue;
+      const revision = attempt.lesson_revision ?? 1;
+      if (revision !== (lesson.lesson_revision ?? 1)) historical.add(revision);
+    }
+  }
+  const review_revisions: Record<string, RecordData> = {};
+  for (const revision of historical) {
+    const snapshot = await store.one('lw_lesson_revisions', { lesson_id: lesson.id, lesson_revision: revision });
+    if (snapshot) {
+      const { questions, activities } = snapshot.content;
+      review_revisions[revision] = { questions, activities };
+    }
+  }
+  return { lesson, achievement_catalog, students: awards, review_revisions };
 }

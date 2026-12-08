@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Laro’t Wika"
+config/name="Laro't Wika"
 run/main_scene="res://scenes/Main.tscn"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")

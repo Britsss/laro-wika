@@ -2,17 +2,11 @@ extends RefCounted
 ## All activity UI uses the existing workspace controls and authenticated gateway.
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const GameIcons := preload("res://scripts/GameIcons.gd")
-const NAMES := {"multiple_choice":"Pili-salita", "matching":"Tambalang Salita", "drag_match":"Salita-sort", "flashcard":"Balik-salita", "story":"Kuwento-quest", "time_attack":"Oras-salita", "typing":"Buo-pangungusap", "typed_answer":"Isulat ang Salita", "spoken_answer":"Sabihin ang Salita"}
-const SPOKEN_INSTRUCTIONS := "Sabihin ang sagot. Maaari mo ring i-type ito."
+const GameWording := preload("res://scripts/GameWording.gd")
+const NAMES := GameWording.NAMES
+const PLAY_HINTS := GameWording.PLAY_HINTS
 const ROUND_TIME_MS := 20000
-const PLAY_HINTS := {
-	"multiple_choice": "Pumili ng sagot, saka pindutin ang “Sagot ko na.”",
-	"matching": "I-drag ang pahayag sa kahulugan, o pindutin ang dalawa.",
-	"drag_match": "I-drag ang pahayag sa pangkat, o pindutin ang dalawa.",
-	"story": "Basahin ang teksto at piliin ang sagot.",
-	"time_attack": "Pumili ng sagot, saka pindutin ang “Sagot ko na.”",
-	"typing": "I-drag ang mga salita para ayusin ang pangungusap. Maaari ring pindutin para idagdag o ibalik.",
-}
+
 var w
 var activity: Dictionary = {}
 var record: Dictionary = {}
@@ -26,7 +20,6 @@ var right_order: Array = []
 var active_source := ""
 var passage_open := true
 var reveal := false
-var flip_pending := false
 var feedback_index := -1
 var preview := false
 var timer_label: Label
@@ -50,13 +43,13 @@ func has_games(content: Dictionary) -> bool:
 func gallery() -> void:
 	for lesson in w.data.get("lessons", []):
 		if lesson.get("_unavailable", false) and (lesson.get("_has_games", false) or lesson.content.get("kind") == "game"):
-			w.card(lesson.content.title, "Kailangan munang ma-download habang online.", func(): w.open_lesson(lesson), "Kumonekta para mag-download")
+			w.card(GameWording.publication_title(lesson.content), "Kailangan munang ma-download habang online.", func(): w.open_lesson(lesson), "Kumonekta para mag-download")
 		for a in lesson.content.get("activities", []):
 			var ready: bool = lesson.content.get("kind", "lesson") == "game" or w.reading_for(lesson.id).complete
-			var detail := str(a.instructions)
+			var detail := GameWording.display_instructions(a)
 			if Backend.offline_enabled():
 				detail = (detail + "\n" + Backend.offline_store.status(lesson.id)).strip_edges()
-			w.card(NAMES.get(a.mode, a.mode) + " · " + lesson.content.title, detail, func():
+			w.card(NAMES.get(a.mode, a.mode) + " · " + GameWording.publication_title(lesson.content), detail, func():
 				if ready:
 					open(lesson, a)
 				else:
@@ -101,15 +94,15 @@ func active_practice_for(lesson_id: String, activity_id: String) -> Dictionary:
 	return {}
 
 func ready() -> void:
-	var authored_title := str(activity.title)
+	var authored_title := GameWording.display_title(activity.mode, activity.title)
 	var game_name: String = NAMES[activity.mode]
-	var heading := authored_title if authored_title != game_name else str(w.lesson.content.title)
-	var instructions := str(activity.instructions)
+	var heading := authored_title if authored_title != game_name else GameWording.publication_title(w.lesson.content)
+	var instructions := GameWording.display_instructions(activity)
 	if w.student_game_detail():
 		_student_ready(heading, instructions)
 		return
 	if w.student_game_presentation():
-		var publication := str(w.lesson.content.title)
+		var publication := GameWording.publication_title(w.lesson.content)
 		var context := game_name if heading != game_name else ""
 		if publication != heading and publication != game_name:
 			context = publication if context.is_empty() or publication.begins_with(game_name + " ") else context + " · " + publication
@@ -121,8 +114,8 @@ func ready() -> void:
 		if w.teacher:
 			heading = game_name
 			description = authored_title + "\n" + description
-		elif heading != str(w.lesson.content.title):
-			description = str(w.lesson.content.title) + "\n" + description
+		elif heading != GameWording.publication_title(w.lesson.content):
+			description = GameWording.publication_title(w.lesson.content) + "\n" + description
 		w.card(heading, description)
 	if not preview and Backend.offline_enabled():
 		var offline_status: String = Backend.offline_store.status(w.lesson.id)
@@ -251,7 +244,6 @@ func reset_response() -> void:
 	active_source = ""
 	passage_open = true
 	reveal = false
-	flip_pending = false
 
 func tick() -> void:
 	update_drag_feedback()
@@ -359,7 +351,7 @@ func play() -> void:
 		w.button("Ituloy", func(): control("resume_activity"))
 		return
 	if feedback_index >= 0:
-		var publication := str(w.lesson.get("content", {}).get("title", ""))
+		var publication := GameWording.publication_title(w.lesson.get("content", {}))
 		if (w.student_game_presentation()) and not publication.is_empty():
 			w.student_ui.game_heading(publication)
 		if not voice_accepted():
@@ -385,7 +377,7 @@ func play() -> void:
 	if w.student_game_presentation():
 		round_header = w.student_ui.game_round(position, index, activity.items.size())
 	else:
-		w.label(NAMES[activity.mode] if w.teacher else str(w.lesson.content.title), 29, w.accent())
+		w.label(NAMES[activity.mode] if w.teacher else GameWording.publication_title(w.lesson.content), 29, w.accent())
 		w.label(position, 24)
 		w.activity_progress(index, activity.items.size())
 	if activity.mode == "time_attack" and (student or timer_until > 0):
@@ -419,8 +411,8 @@ func play() -> void:
 			var hint := str(PLAY_HINTS.get(activity.mode, ""))
 			if student and (activity.mode in ["multiple_choice", "time_attack"] or story_passage):
 				hint = ""
-			elif student and activity.mode in ["matching", "drag_match", "typing"]:
-				hint = "Pindutin o i-drag ang mga salita."
+			elif student and activity.mode == "typing":
+				hint = "Pindutin o ilipat ang mga salita."
 			if compact and activity.mode == "drag_match":
 				hint = ""
 			var emblem := str(activity.mode) if student and not compact and activity.mode == "typed_answer" else ""
@@ -452,10 +444,10 @@ func play() -> void:
 			if student:
 				input.custom_minimum_size.y = 54
 				input.add_theme_font_size_override("font_size", 23 if w.large_text else 21)
-				input.placeholder_text = "I-type ang sagot"
+				input.placeholder_text = "Isulat ang sagot"
 				input.add_theme_color_override("font_placeholder_color", Color("6a5a72"))
 				if activity.mode == "spoken_answer" and not voice_available() and not typing_answer:
-					w.student_ui.copy(w.body, "Maaari mong i-type ang sagot.", 17 if w.large_text else 15)
+					w.student_ui.copy(w.body, "Maaari mong isulat ang sagot.", 17 if w.large_text else 15)
 			input.text_changed.connect(func(value):
 				response = value
 				if not preview:
@@ -483,7 +475,7 @@ func play() -> void:
 
 func _round_notice(title: String, detail: String) -> void:
 	if w.student_game_presentation():
-		w.student_ui.game_heading(str(w.lesson.content.title))
+		w.student_ui.game_heading(GameWording.publication_title(w.lesson.content))
 		w.student_ui.game_panel(title, detail)
 	else:
 		w.card(title, detail)
@@ -1073,11 +1065,15 @@ func move_word(id: String, insertion: int) -> void:
 	redraw_board("submit" if tiles.size() == token_order.size() else "word:" + id)
 
 func flashcard(item: Dictionary) -> void:
-	var card := paper_panel(w.body, not reveal)
-	var actions: Node = w.body
+	var host := MarginContainer.new()
+	w.body.add_child(host)
+	var card := paper_panel(host, not reveal)
+	var face := card.get_parent() as PanelContainer
 	var student: bool = w.student_game_detail()
+	var caption: Label
+	var word: Label
+	var prompt: Label
 	if student:
-		var face := card.get_parent() as PanelContainer
 		face.name = "ReviewFlashcard"
 		face.custom_minimum_size.y = 214 if KeyboardLayout.area_pixels(false).size.y < 620 else 294
 		var edge: StyleBoxFlat = w.shell.home_box(Color("fffdf7"), Color("cdb4e4"), 16, 4, 20)
@@ -1086,63 +1082,72 @@ func flashcard(item: Dictionary) -> void:
 		face.add_theme_stylebox_override("panel", edge)
 		card.alignment = BoxContainer.ALIGNMENT_CENTER
 		card.add_theme_constant_override("separation", 10)
-		var caption: Label = w.student_ui.copy(card, "Kahulugan" if reveal else "Salitang babalikan", 18)
-		caption.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var word: Label = w.student_ui.copy(card, str(item.meaning if reveal else item.prompt), 30 if reveal else 38, Color("3e2357"))
+		caption = w.student_ui.copy(card, "", 18)
+		word = w.student_ui.copy(card, "", 38, Color("3e2357"))
 		word.add_theme_font_override("font", preload("res://scripts/Typography.gd").font("heading", 2.0))
-		word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		var action_inset := MarginContainer.new()
-		action_inset.add_theme_constant_override("margin_top", 7)
-		w.body.add_child(action_inset)
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 8)
-		action_inset.add_child(row)
-		actions = row
+		prompt = w.student_ui.copy(card, str(item.prompt), 18, Color("61516d"))
+		for label in [caption, word, prompt]:
+			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	else:
-		card.add_child(w.text_label("Kahulugan" if reveal else "Salitang babalikan", 24, w.accent()))
-		card.add_child(w.text_label(str(item.meaning if reveal else item.prompt), 34))
-	if reveal:
-		var word: Label = w.student_ui.copy(card, str(item.prompt), 18, Color("61516d")) if student else w.text_label(str(item.prompt), 23, w.accent())
-		if student:
-			word.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		else:
-			card.add_child(word)
-		if student:
-			var review := board_button(actions, "Balikan ko", "review", func():
-				response = "review"
-				submit())
-			review.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var known: Button = w.button("Naaalala ko", func():
-			response = "known"
-			submit(), false, actions)
-		known.set_meta("activity_focus", "rating")
-		if student:
-			known.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		else:
-			board_button(actions, "Balikan ko", "review", func():
-				response = "review"
-				submit())
-		if flip_pending:
-			flip_pending = false
-			flip_card.call_deferred(card.get_parent().get_instance_id())
-	else:
-		var open_face: Button = w.button("Buksan ang kahulugan", func():
-			reveal = true
-			flip_pending = true
-			redraw_board("rating"), false, actions)
-		if student:
-			open_face.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		caption = w.text_label("", 24, w.accent())
+		word = w.text_label("", 34)
+		prompt = w.text_label(str(item.prompt), 23, w.accent())
+		for label in [caption, word, prompt]:
+			card.add_child(label)
 
-func flip_card(id: int) -> void:
-	var card := instance_from_id(id) as Control
-	if not is_instance_valid(card) or not card.is_inside_tree() or Motion.reduced():
-		return
-	card.pivot_offset = card.size / 2
-	card.scale.x = 0.10
-	var turn := card.create_tween()
-	Motion.track(turn)
-	turn.tween_property(card, "scale:x", 1.0, 0.16).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
-	turn.finished.connect(func(): card.scale.x = 1.0)
+	# Keep the pointer target stationary while the visible face turns.
+	var hit := Button.new()
+	hit.name = "FlashcardSurface"
+	hit.flat = true
+	hit.focus_mode = Control.FOCUS_NONE
+	hit.mouse_filter = Control.MOUSE_FILTER_PASS
+	hit.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	for state in ["normal", "hover", "pressed", "hover_pressed", "disabled"]:
+		hit.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+	host.add_child(hit)
+
+	var flip: Button = w.button("", func(): hit.pressed.emit(), false, w.body)
+	var ratings: BoxContainer = HBoxContainer.new() if student else VBoxContainer.new()
+	ratings.add_theme_constant_override("separation", 8)
+	w.body.add_child(ratings)
+	var rate := func(value: String):
+		if reveal and record.get("state") == "active" and not face.has_meta("turning") and not w.busy:
+			response = value
+			submit()
+	var review := board_button(ratings, "Balikan ko", "review", rate.bind("review"))
+	var known: Button = w.button("Naaalala ko", rate.bind("known"), false, ratings)
+	known.set_meta("activity_focus", "rating")
+	for button in [review, known]:
+		button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var show_face := func():
+		caption.text = "Kahulugan" if reveal else "Salitang babalikan"
+		word.text = str(item.meaning if reveal else item.prompt)
+		if student:
+			word.add_theme_font_size_override("font_size", 30 if reveal else 38)
+		prompt.visible = reveal
+		ratings.visible = reveal
+		flip.text = "Balik sa salita" if reveal else "Buksan ang kahulugan"
+		flip.accessibility_name = flip.text
+		hit.accessibility_name = flip.text
+	show_face.call()
+	hit.pressed.connect(func():
+		if face.has_meta("turning") or w.busy:
+			return
+		var swap := func():
+			reveal = not reveal
+			show_face.call()
+		if Motion.reduced():
+			swap.call()
+			return
+		face.set_meta("turning", true)
+		face.pivot_offset = face.size / 2
+		var turn := face.create_tween()
+		Motion.track(turn)
+		turn.tween_property(face, "scale:x", 0.02, 0.125).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN)
+		turn.tween_callback(swap)
+		turn.tween_property(face, "scale:x", 1.0, 0.125).from(0.02).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		turn.tween_callback(func(): face.remove_meta("turning")))
 
 func redraw_board(focus_key: String) -> void:
 	var scroll: int = w.shell.scroll.scroll_vertical
@@ -1389,7 +1394,7 @@ func results() -> void:
 	if record.get("pending_sync", false):
 		const WAITING := preload("res://scripts/OfflineLearning.gd").WAITING
 		if w.student_game_presentation():
-			w.student_ui.game_heading(str(w.lesson.content.title))
+			w.student_ui.game_heading(GameWording.publication_title(w.lesson.content))
 			w.student_ui.game_saved_panel()
 		else:
 			w.card("Naka-save sa device", WAITING)

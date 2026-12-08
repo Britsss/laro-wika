@@ -66,6 +66,17 @@ func _choose_status(caption: String) -> void:
 				return
 	await _press(caption)
 
+func _choose_result(key: String, value: String) -> void:
+	var picker: OptionButton = workspace.body.find_child(key, true, false)
+	if picker:
+		for index in picker.item_count:
+			if picker.get_item_metadata(index) == value:
+				picker.select(index)
+				picker.item_selected.emit(index)
+				await _settle()
+				return
+	_check(false, "Missing filter option: " + key + " " + value)
+
 func _overview(items: Array, average: Variant) -> Dictionary:
 	return {"topics":[TOPIC], "publications":items, "topic_summaries":[TOPIC.merged({"attempts":4 if average != null else 0, "average":average})]}
 
@@ -95,18 +106,26 @@ func _run() -> void:
 	var root_query := {"action":"report", "class_id":SECTION.id}
 	var activity_query := root_query.merged({"lesson_id":PUBLICATION.id})
 	var root_report := _overview([PUBLICATION, GAME], 50.0)
-	var maya := _student("Maya Santos", {"id":"maya-attempt", "complete":true, "score":2, "total":5, "answers":[{"correct":false, "explanation":"Basahin muli ang liham."}]})
-	var leo := _student("Leo Cruz", {"complete":true, "score":3, "total":5},
+	var maya := _student("Maya Santos", {"id":"maya-attempt", "complete":true, "score":2, "total":5, "answers":[
+		{"choice":1,"correct_choice":0,"correct":false,"explanation":"Basahin muli ang liham."},
+		{"choice":0,"correct_choice":0,"correct":true}, {"correct":false}]})
+	var leo := _student("Leo Cruz", {"complete":true, "score":4, "total":5},
 		[{"id":"pending-extra", "activity_id":"question", "kind":"assessment", "mode":"multiple_choice", "complete":true, "pending_sync":true}])
 	var missing := _student("Ana Reyes")
 	var ungraded := _student("Lia Ramos", {"complete":true, "score":null, "total":5})
 	missing.reading = null
 	ungraded.reading = null
 	var ella := _student("Ella Reyes", null, [{"id":"ella-matching", "activity_id":"match", "kind":"assessment", "mode":"matching", "complete":true, "score":2, "total":1,
-		"answers":[{"item_id":"pairs", "correct":false, "total":5, "explanation":"Hanapin ang tamang pares."}]}])
-	var joel := _student("Joel Santos", {"complete":true, "score":3, "total":5})
-	var activity := {"lesson":{"id":PUBLICATION.id, "content":{"title":PUBLICATION.title, "questions":[{}],
-		"activities":[{"id":"match", "mode":"matching", "title":"Tambalang Salita", "items":[{"id":"pairs", "prompt":"Pagtapatin ang mga salita."}]}]}},
+		"lesson_revision":2, "answers":[{"item_id":"pairs", "correct":false, "total":5, "explanation":"Hanapin ang tamang pares.",
+		"response":{"a":"y","b":"x"}, "verdicts":[{"id":"a","solution":"x"},{"id":"b","solution":"y"}]}]}])
+	var long_answer := "Napagkasunduan ng mga mag-aaral na magtulungan sa paglilinis ng kanilang paaralan at pamayanan."
+	var joel := _student("Joel Santos", null, [{"activity_id":"timed","lesson_revision":2,"mode":"time_attack","kind":"assessment","complete":true,"score":0,
+		"answers":[{"item_id":"last","response":null,"timeout":true,"solution":0,"correct":false}]}])
+	var activity := {"lesson":{"id":PUBLICATION.id, "lesson_revision":2,"content":{"title":PUBLICATION.title, "questions":[{"choices":["Binago"]}],
+		"activities":[{"id":"match", "mode":"matching", "title":"Tambalang Salita", "items":[{"id":"pairs", "prompt":"Pagtapatin ang mga salita.",
+		"left":[{"id":"a","text":"araw"},{"id":"b","text":"buwan"}],"right":[{"id":"x","text":"umaga"},{"id":"y","text":"gabi"}]}]},
+		{"id":"timed","title":"Orasan","mode":"time_attack","items":[{"id":"last","choices":[long_answer]}]}]}},
+		"review_revisions":{"1":{"questions":[{"choices":["Maligaya","Malungkot"]},{"choices":["Liham"]}]}},
 		"students":[maya, leo, missing, ungraded, ella, joel], "achievement_catalog":[]}
 	var milestone := {"id":"reading_1", "name":"Unang Pagbasa", "count":1}
 	root_report.merge({"learner_list":[maya, leo, missing, ungraded, ella, joel].map(func(student):
@@ -155,6 +174,12 @@ func _run() -> void:
 	_check(_has_status("May marka · 4") and _has_status("Walang tala · 1") and _has_status("Wala pang marka · 1"), "Both layouts expose the distinct graded, missing, and ungraded counts.")
 	var mirrored := {"id":"same", "kind":"assessment", "mode":"multiple_choice", "complete":true, "score":1, "activity_id":"mc", "answers":[{"total":2}]}
 	var legacy := {"id":"same", "complete":true, "score":1, "total":2}
+	for sample in [[14, 20, "failed"], [15, 20, "passed"], [16, 20, "passed"], [0, 20, "failed"], [749, 1000, "failed"], [0, 0, ""], [null, 5, ""]]:
+		var record := {"complete":true, "score":sample[0], "total":sample[1]}
+		_check(workspace._report_assessment(_student("Boundary", record), "").outcome == sample[2], "Classify recorded points %s/%s" % [sample[0], sample[1]])
+	var first_result := _student("Practice repeat", {"complete":true, "score":3, "total":4}, [
+		{"kind":"practice", "mode":"multiple_choice", "activity_id":"legacy-pili", "complete":true, "score":0, "answers":[{"total":4}]}])
+	_check(workspace._report_assessment(first_result, "", "legacy-pili").outcome == "passed", "Repeat practice cannot replace the recorded assessment.")
 	var shared: Dictionary = workspace._report_assessment(_student("Mirrored", legacy, [mirrored]), "")
 	_check(shared.grades.size() == 1 and shared.grades[0].total == 2, "A mirrored Pili-salita record contributes one assessment.")
 	await _choose_status("Naghihintay ng sync · 1")
@@ -163,6 +188,30 @@ func _run() -> void:
 	_check(_button("Ana Reyes") != null and _button("Lia Ramos") == null, "The missing list excludes ungraded work.")
 	await _choose_status("May marka · 4")
 	_check(_button("Maya Santos") != null and _button("Ana Reyes") == null, "The graded list uses the same classification as its count.")
+	await _choose_result("ReportAssessmentPicker", "legacy-pili")
+	var outcomes: OptionButton = workspace.body.find_child("ReportOutcomePicker", true, false)
+	_check(outcomes != null and outcomes.get_item_text(2) == "Hindi pumasa · 1", "Only confirmed scores for the selected assessment count.")
+	await _choose_result("ReportOutcomePicker", "passed")
+	_check(_button("Leo Cruz") != null and _button("Maya Santos") == null, "Passing list uses the confirmed grade even with a pending sync.")
+	await _choose_result("ReportAssessmentPicker", "match")
+	await _choose_result("ReportOutcomePicker", "passed")
+	_check(_button("Ella Reyes") == null and workspace.body.find_children("*", "Label", true, false).any(func(label): return label.text == "Walang mag-aaral na pumasa sa pagtatayang ito."), "Empty passing list explains the result.")
+	await _choose_result("ReportAssessmentPicker", "legacy-pili")
+	await _choose_result("ReportOutcomePicker", "failed")
+	_check(_button("Maya Santos") != null and _button("Leo Cruz") == null and _button("Ella Reyes") == null and _button("Ana Reyes") == null and _button("Lia Ramos") == null, "Failing list respects assessment and grading status.")
+	await _press("Maya Santos")
+	await _press("Tingnan ang mga sagot")
+	await _press("Bumalik sa Ang liham ni Lolo")
+	_check(workspace._report_outcome == "failed" and workspace._report_assessment_id == "legacy-pili" and _button("Ella Reyes") == null, "Answer review preserves the selected assessment and outcome.")
+	await _choose_result("ReportAssessmentPicker", "")
+	workspace.report_mode = "matching"
+	workspace.render()
+	await _settle()
+	await _choose_result("ReportOutcomePicker", "failed")
+	_check(workspace._report_outcome == "failed" and _button("Ella Reyes") != null and _button("Maya Santos") == null, "A single assessment keeps its outcome without an assessment picker.")
+	workspace.report_mode = ""
+	workspace.render()
+	await _settle()
 	await _capture("activity")
 	var scroll: ScrollContainer = workspace.shell.scroll
 	if capture:
@@ -182,6 +231,10 @@ func _run() -> void:
 	await _press("Tingnan ang mga sagot")
 	var answers: Control = workspace.body.find_child("ReportAnswers", true, false)
 	_check(answers.visible and answers.get_parent() == workspace.body, "Answer feedback expands below the score card.")
+	var labels := answers.find_children("*", "Label", true, false).map(func(label): return label.text)
+	for expected in ["Sagot ng mag-aaral: Malungkot", "Tamang sagot: Maligaya", "Tamang sagot: Liham",
+		"Sagot ng mag-aaral: Hindi matukoy ang isinumiteng sagot.", "Tamang sagot: Hindi matukoy ang tamang sagot para sa pagtatangkang ito."]:
+		_check(expected in labels, "Historical review should display " + expected)
 	await _capture("answers")
 	await _press("Bumalik sa Ang liham ni Lolo")
 	_check(workspace.route == "reports" and workspace._report_quick_view == "graded" and workspace.report_date_to == DATES.date_to, "Back restores the report and its selected view and dates.")
@@ -192,6 +245,16 @@ func _run() -> void:
 	var matching_answers: Control = workspace.body.find_child("ReportAnswers", true, false)
 	_check(matching_answers.visible and matching_answers.find_children("*", "Label", true, false).any(func(label):
 		return label.text == "Pagtapatin ang mga salita."), "Modern assessments show feedback with the matching item prompt.")
+	var pair_labels := matching_answers.find_children("*", "Label", true, false).map(func(label): return label.text)
+	_check("Tamang sagot: araw → umaga\nbuwan → gabi" in pair_labels and "Sagot ng mag-aaral: araw → gabi\nbuwan → umaga" in pair_labels, "Show submitted and correct pairings on separate lines.")
+	await _press("Bumalik sa Ang liham ni Lolo")
+	await _press("Joel Santos")
+	await _press("Tingnan ang mga sagot")
+	var timed_labels: Array = workspace.body.find_child("ReportAnswers", true, false).find_children("*", "Label", true, false)
+	_check(timed_labels.any(func(label): return label.text == "Sagot ng mag-aaral: Walang sagot"), "A confirmed timeout identifies the unanswered item.")
+	_check(timed_labels.any(func(label): return label.text == "Tamang sagot: " + long_answer and label.size.x <= scroll.size.x and label.autowrap_mode != TextServer.AUTOWRAP_OFF), "The timed-out item keeps its correct answer and wraps within the report.")
+	_check(workspace._report_correct_answer({}, {"accepted":["masaya","maligaya"]}) == "masaya\nmaligaya", "Retain every accepted written or spoken answer.")
+	_check(workspace._report_answer_text({"tokens":[{"id":"a","text":"Ako"},{"id":"b","text":"ito"}]}, ["b","a"]) == "ito Ako", "Render the learner's submitted word order.")
 	await _press("Bumalik sa Ang liham ni Lolo")
 	await _press("Bumalik sa Mga ulat ng klase")
 

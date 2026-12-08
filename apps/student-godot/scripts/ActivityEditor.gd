@@ -1,11 +1,12 @@
 extends RefCounted
+const GameWording := preload("res://scripts/GameWording.gd")
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const MIN_CHOICES := 3
 const MAX_CHOICES := 5
 var w
 var activity: Dictionary = {}
 var item_index := 0
-const NAMES = preload("res://scripts/ActivityWorkspace.gd").NAMES
+const NAMES = GameWording.NAMES
 
 func _init(workspace) -> void:
 	w = workspace
@@ -38,7 +39,7 @@ func overview(parent: VBoxContainer = null) -> void:
 			summary.add_child(count)
 			w.button("I-edit ang laro", edit_activity.bind(a), true, section)
 			continue
-		var card: VBoxContainer = w.teacher_ui.detail_card(str(a.title), str(NAMES[a.mode]) + " · %s gawain" % a.items.size(), section)
+		var card: VBoxContainer = w.teacher_ui.detail_card(GameWording.display_title(a.mode, a.title), str(NAMES[a.mode]) + " · %s gawain" % a.items.size(), section)
 		w.button("I-edit ang laro", edit_activity.bind(a), true, card)
 		w.button("Silipin ang " + str(NAMES[a.mode]), func():
 			w.collect_editor()
@@ -62,7 +63,7 @@ func overview(parent: VBoxContainer = null) -> void:
 			var choice: Button = w.button(str(NAMES[mode]), func():
 				w.collect_editor()
 				enable_v2()
-				activity = {"id":"game-"+str(w._uuid()).substr(0,8),"mode":mode,"title":NAMES[mode],"instructions":w.activity_ui.SPOKEN_INSTRUCTIONS if mode == "spoken_answer" else "Basahin, pumili at kumpirmahin. Basahin ang paliwanag bago magpatuloy.","items":[new_item(mode)]}
+				activity = {"id":"game-"+str(w._uuid()).substr(0,8),"mode":mode,"title":NAMES[mode],"instructions":GameWording.default_instructions(mode, "Basahin, pumili at kumpirmahin. Basahin ang paliwanag bago magpatuloy."),"items":[new_item(mode)]}
 				item_index = 0
 				w.route = "activity_editor"
 				w.render(), true, choices)
@@ -250,8 +251,8 @@ func show_editor() -> void:
 			w.teacher_ui.detail_note("Hindi mahalaga ang laki ng letra at sobrang espasyo. Mahalaga ang baybay, bantas at mga tuldik.")
 	w.field("activity_explanation", "Paliwanag pagkatapos kumpirmahin", i.explanation, true)
 	var details: VBoxContainer = w.teacher_ui.editor_section("Detalye ng laro", "activity:" + str(activity.id), false)
-	w.field("activity_title", "Pamagat ng laro", activity.title, false, details)
-	w.field("activity_instructions", "Panuto", activity.instructions, true, details)
+	w.field("activity_title", "Pamagat ng laro", GameWording.display_title(activity.mode, activity.title), false, details)
+	w.field("activity_instructions", "Panuto", GameWording.display_instructions(activity), true, details)
 	if activity.items.size() < 20:
 		w.button("Magdagdag ng gawain", func():
 			collect()

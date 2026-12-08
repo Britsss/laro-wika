@@ -1,4 +1,5 @@
 extends RefCounted
+const GameWording := preload("res://scripts/GameWording.gd")
 ## Teacher presentation only. Existing workspace/account services remain authoritative.
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const TeacherPassword := preload("res://scripts/TeacherPassword.gd")
@@ -537,7 +538,7 @@ func lessons() -> void:
 	for item in lessons_only:
 		if item.get("published", false):
 			var section := archived_lessons if archived_lessons != null and item.get("archived_at") != null else shared
-			var row := detail_row(section, item.content.title, "", "", open_lesson.bind(item, {}))
+			var row := detail_row(section, GameWording.publication_title(item.content), "", "", open_lesson.bind(item, {}))
 			row.set_meta("search_text", lesson_search_text(item))
 		else:
 			var issue := lesson_issue(item)
@@ -588,7 +589,7 @@ func lesson_action_layout(parent: Control, side_by_side_width: float) -> BoxCont
 	return layout
 
 func lesson_search_text(item: Dictionary) -> String:
-	return (str(item.content.title) + " " + str(item.content.get("topic", ""))).to_lower()
+	return (GameWording.publication_title(item.content) + " " + str(item.content.get("topic", ""))).to_lower()
 
 func draft_row(list: VBoxContainer, item: Dictionary, issue: Dictionary) -> void:
 	var row := VBoxContainer.new()
@@ -597,7 +598,7 @@ func draft_row(list: VBoxContainer, item: Dictionary, issue: Dictionary) -> void
 	list.add_child(row)
 	var divider: ColorRect = w._teacher_home_divider(row)
 	divider.name = "LessonDivider"
-	var title := str(item.content.get("title", ""))
+	var title := GameWording.publication_title(item.content)
 	if title.strip_edges().is_empty():
 		title = "Walang pamagat"
 	row.add_child(w.shell.home_text(title, 22 if w.large_text else 20, Color("443354"), 550))

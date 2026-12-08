@@ -100,14 +100,16 @@ func gallery_state() -> void:
 			ws.render()
 			if id == "profile-reduced":
 				await gallery_scroll_to("ReducedMotion")
-		"profile-name-required":
-			ws.edit_fields.display_name.clear()
-			gallery_need(await press("I-save ang pangalan"), "Display name action unavailable")
-			gallery_need(ws.find_child("NameFeedback", true, false).visible, "Display name validation is hidden")
-		"profile-name-saved":
-			ws.edit_fields.display_name.text = "Maya Demo"
-			await ws.native_accounts.save_profile()
-			gallery_need(backend.profile.get("display_name") == "Maya Demo" and notices.has_modal(), "Display name was not saved")
+		"profile-nickname-optional", "profile-nickname-saved":
+			await press("#AkoEditProfile")
+			await press("#AkoEditName")
+			if id == "profile-nickname-optional":
+				ws.edit_fields.nickname.clear()
+				gallery_need(ws.edit_fields.nickname.is_visible_in_tree(), "Optional nickname editor is hidden")
+			else:
+				ws.edit_fields.nickname.text = "Maya Demo"
+				await ws.native_accounts.save_nickname()
+				gallery_need(backend.profile.get("nickname") == "Maya Demo" and notices.has_modal(), "Nickname was not saved")
 		"profile-large":
 			gallery_need(await press("#LargerLearningText") and ws.large_text, "Larger text toggle did not change")
 		"profile-muted":

@@ -1,4 +1,5 @@
 extends RefCounted
+const GameWording := preload("res://scripts/GameWording.gd")
 ## Student presentation only. Writes, recovery and scoring stay in the controllers.
 const UiIcon := preload("res://scripts/UiIcon.gd")
 const GameIcons := preload("res://scripts/GameIcons.gd")
@@ -100,14 +101,14 @@ func disclosure(title: String, key: String, draw: Callable, parent: VBoxContaine
 			w.read_aloud.cancel())
 	return contents
 
-func home_welcome() -> void:
+func home_welcome(greeting: String) -> void:
 	var column := VBoxContainer.new()
 	column.name = "HomeWelcome"
 	column.add_theme_constant_override("separation", 3)
 	w.body.add_child(column)
 	if not w.selected_class.is_empty():
 		copy(column, "Klase: " + str(w.selected_class.get("name", "")), 17 if w.large_text else 15, HOME_MUTED)
-	var heading := copy(column, "Susunod mong gagawin", 26 if w.large_text else 24, HOME_INK)
+	var heading := copy(column, greeting, 26 if w.large_text else 24, HOME_INK)
 	heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
 
 func empty_home() -> void:
@@ -245,7 +246,7 @@ func home_upcoming(item: Dictionary, prerequisite: Dictionary, current_reading_i
 	if not item.is_empty():
 		var heading := copy(group, "Susunod na aralin", 23 if w.large_text else 20, HOME_INK)
 		heading.add_theme_font_override("font", HEADING.font("heading", 2.0))
-		var title: String = item.content.title
+		var title: String = GameWording.publication_title(item.content)
 		var parts := title.split(" · ", false, 2)
 		if parts.size() == 3 and parts[0].begins_with("Q") and parts[1].begins_with("Linggo "):
 			title = parts[1] + " · " + parts[2]
@@ -508,7 +509,7 @@ func aralin_list() -> void:
 			style.marker = UiIcon.LOCK
 		if style.has("marker") or reading.complete:
 			style.order = index + 1
-		var target := row(str(index + 1), str(item.content.title), detail, w.open_lesson.bind(item), parent, locked, checkpoint, false, "", style)
+		var target := row(str(index + 1), GameWording.publication_title(item.content), detail, w.open_lesson.bind(item), parent, locked, checkpoint, false, "", style)
 		target.name = "HomeLesson" + str(index + 1)
 		target.set_meta("aralin_lesson_id", item.id)
 		target.accessibility_name = "Aralin %d. %s" % [index + 1, target.accessibility_name]
@@ -542,7 +543,7 @@ func _aralin_resume(parent: VBoxContainer, item: Dictionary, detail: String) -> 
 	parent.add_child(line)
 	var target: Button = w.button("Ituloy ang pagbasa", w.open_lesson.bind(item, true), true, line)
 	target.name = "AralinResume"
-	target.accessibility_name = "Ituloy ang pagbasa. %s. %s." % [item.content.title, detail]
+	target.accessibility_name = "Ituloy ang pagbasa. %s. %s." % [GameWording.publication_title(item.content), detail]
 	target.custom_minimum_size.y = 44
 	target.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
 	target.set_meta("wrap_text", false)
@@ -603,7 +604,7 @@ func _aralin_lesson_button(lesson_id: String) -> Button:
 
 func overview() -> void:
 	var item: Dictionary = w.lesson
-	var title := _compact_title(w.body, str(item.content.title))
+	var title := _compact_title(w.body, GameWording.publication_title(item.content))
 	title.name = "AralinLessonTitle"
 	var page_count: int = item.content.pages.size()
 	var reading: Dictionary = w.reading_for(item.id)
@@ -682,7 +683,7 @@ func reader(is_preview := false) -> void:
 	var page_count: int = item.content.pages.size()
 	var page_text: String = item.content.pages[w.page].text
 	w.body.add_theme_constant_override("separation", 12)
-	var title := copy(w.body, str(item.content.title), 24 if w.large_text else 22, HOME_INK)
+	var title := copy(w.body, GameWording.publication_title(item.content), 24 if w.large_text else 22, HOME_INK)
 	title.add_theme_font_override("font", HEADING.font("heading", 1.2))
 	var tools := HBoxContainer.new()
 	tools.name = "ReadingTools"
@@ -818,7 +819,7 @@ func progress() -> void:
 	var has_games := false
 	for item in publications:
 		var content: Dictionary = item.content
-		var title := str(content.title)
+		var title := GameWording.publication_title(content)
 		var is_game: bool = content.get("kind", "lesson") == "game"
 		var legacy: Dictionary = legacy_attempts.get(item.id, {})
 		publications_by_id[item.id] = item
@@ -975,7 +976,7 @@ func _progress_result(item: Dictionary, activity: Dictionary, game_title: String
 	var reviewable: bool = complete and not pending and same_revision and not item.get("_unavailable", false) and not answers.is_empty() and answers.size() <= prompts.size()
 	if reviewable:
 		reviewable = Progression.locked_prerequisite(w.data, item.id).is_empty()
-	var title := _progress_game_title(game_title, str(item.content.title))
+	var title := _progress_game_title(game_title, GameWording.publication_title(item.content))
 	var action := Callable()
 	if reviewable:
 		action = w.open_recorded_result.bind(item, activity, record)
@@ -987,7 +988,7 @@ func _progress_result(item: Dictionary, activity: Dictionary, game_title: String
 	return {
 		"key": key, "title": title, "detail": detail, "started": not record.is_empty(),
 		"confirmed": confirmed, "reviewable": reviewable, "pending": pending,
-		"game": game_title, "publication": str(item.content.title), "icon": "games",
+		"game": game_title, "publication": GameWording.publication_title(item.content), "icon": "games",
 		"date": _progress_date(record), "action": action, "score": int(record.get("score", 0)) if confirmed else 0, "total": total,
 	}
 
@@ -1177,7 +1178,7 @@ func game_heading(title: String, context := "") -> VBoxContainer:
 
 func game_round(position: String, completed: int, total: int) -> VBoxContainer:
 	if not w.student_game_detail():
-		var preview_heading := game_heading(str(w.lesson.content.title), position)
+		var preview_heading := game_heading(GameWording.publication_title(w.lesson.content), position)
 		preview_heading.add_theme_constant_override("separation", 7)
 		preview_heading.get_child(0).add_theme_font_size_override("font_size", 27 if w.large_text else 22)
 		w.activity_progress(completed, total, preview_heading)
@@ -1359,7 +1360,7 @@ func result_heading(detail: String) -> void:
 	copy(words, detail, 20 if w.large_text else 18, Color("51317f"))
 	line.add_child(_game_character("AddieResulta", "workspace/addie.png",
 		Vector2(76, 94) if w.large_text else Vector2(104, 120)))
-	var publication := str(w.lesson.get("content", {}).get("title", ""))
+	var publication := GameWording.publication_title(w.lesson.get("content", {}))
 	if not publication.is_empty():
 		copy(w.body, publication, 17 if w.large_text else 15, HOME_MUTED)
 	w.body.add_child(_reading_divider())
@@ -1383,7 +1384,7 @@ func gallery() -> void:
 			if item.get("_has_games", false) or standalone:
 				missing.append({
 					"key": JSON.stringify([item.id, "download"]),
-					"title": str(content.title), "detail": "Kumonekta para mag-download",
+					"title": GameWording.publication_title(content), "detail": "Kumonekta para mag-download",
 					"action": w.show_missing_download, "opens_download": true,
 				})
 			continue
@@ -1508,8 +1509,8 @@ func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionar
 	var complete: bool = attempt.get("complete", false)
 	var resumable: bool = not attempt.is_empty() and not complete and (not offline_timed or attempt.get("kind") == "practice")
 	var format := "Pili-salita" if legacy else str(w.activity_ui.NAMES.get(mode, mode))
-	var publication := str(item.content.title)
-	var authored := str(activity.get("title", "")).strip_edges()
+	var publication := GameWording.publication_title(item.content)
+	var authored := GameWording.display_title(mode, str(activity.get("title", ""))).strip_edges()
 	var title := publication if authored.is_empty() or authored == format else authored
 	var category := "Walang marka" if practice or (offline_timed and not complete) or attempt.get("kind") == "practice" else "Pagtataya"
 	var detail := "%s · %s" % [format, category]
@@ -1530,7 +1531,7 @@ func _game_entry(item: Dictionary, activity: Dictionary, prerequisite: Dictionar
 			earlier = Progression.locked_prerequisite(w.data, reading.id)
 		detail = Progression.lock_text(prerequisite)
 		if reading.id != prerequisite.id:
-			detail += " Magsimula sa “%s”." % reading.content.title
+			detail += " Magsimula sa “%s”." % GameWording.publication_title(reading.content)
 		var resume: bool = w.reading_for(reading.id).has("lesson_id")
 		opens_download = reading.get("_unavailable", false)
 		caption = "Kumonekta para mag-download" if opens_download else "Basahin ang aralin"

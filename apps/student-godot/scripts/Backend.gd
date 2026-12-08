@@ -14,9 +14,9 @@ var profile: Dictionary = {}
 var classroom: Dictionary = {}
 var fixture_mode := false
 var _generation := 0
-const NEW_PASSWORD_MIN_CHARACTERS := 15
+const NEW_PASSWORD_MIN_CHARACTERS := 8
 const NEW_PASSWORD_MAX_BYTES := 72
-const NEW_PASSWORD_HINT := "Hindi bababa sa 15 karakter. Hanggang 72 byte; mas maikli ang puwedeng ilagay kung may emoji."
+const NEW_PASSWORD_HINT := "Gumamit ng hindi bababa sa 8 karakter. Gumamit ng malaking titik (A–Z), maliit na titik (a–z), numero (0–9), at simbolo gaya ng ! o #. Hanggang 72 byte ang puwede."
 const LOGIN_CONNECT_TIMEOUT := 5.0
 const CONNECTION_DEADLINE_EXPIRED := -2
 var recovery_token := ""
@@ -186,8 +186,20 @@ func refresh_session(force := false) -> Dictionary:
 	refresh_finished.emit(response)
 	return response
 
-static func new_password_valid(password: String) -> bool:
-	return password.length() >= NEW_PASSWORD_MIN_CHARACTERS and password.to_utf8_buffer().size() <= NEW_PASSWORD_MAX_BYTES
+static func new_password_error(password: String) -> String:
+	if password.to_utf8_buffer().size() > NEW_PASSWORD_MAX_BYTES:
+		return "Hanggang 72 byte lang ang password."
+	if password.length() < NEW_PASSWORD_MIN_CHARACTERS:
+		return "Gumamit ng hindi bababa sa 8 karakter."
+	for rule in [
+		["[A-Z]", "Magdagdag ng malaking titik (A–Z)."],
+		["[a-z]", "Magdagdag ng maliit na titik (a–z)."],
+		["[0-9]", "Magdagdag ng numero (0–9)."],
+		["[\\x21-\\x2f\\x3a-\\x40\\x5b-\\x60\\x7b-\\x7e]", "Magdagdag ng simbolo gaya ng ! o #."],
+	]:
+		if RegEx.create_from_string(rule[0]).search(password) == null:
+			return rule[1]
+	return ""
 
 static func normalize_teacher_code(value: String) -> String:
 	return value.replace(" ", "").replace("-", "").replace("\t", "").replace("\r", "").replace("\n", "")
@@ -409,6 +421,18 @@ func account(body: Dictionary, during_login := false) -> Dictionary:
 			"unknown_action": "Hindi pa handa ang serbisyo sa pagpapalit ng avatar. Subukan muli mamaya.",
 		}.get(code, "Hindi ma-save ang avatar. Subukan muli mamaya.")
 	return result
+
+func student_enrolled_name() -> String:
+	return ("%s %s" % [profile.get("first_name", ""), profile.get("last_name", "")]).strip_edges()
+
+func student_greeting_name() -> String:
+	var nickname := str(profile.get("nickname", "")).strip_edges()
+	return student_enrolled_name() if nickname.is_empty() else nickname
+
+func confirm_student_nickname(nickname: String) -> void:
+	profile.nickname = nickname
+	if offline_store != null:
+		offline_store.enroll(profile, classroom)
 
 func confirm_student_avatar(avatar: String) -> void:
 	profile.avatar_id = avatar

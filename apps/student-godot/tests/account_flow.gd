@@ -108,12 +108,12 @@ func _run() -> void:
 	await app._submit_login()
 	check(app.screen == "password_change", "first login requires password change")
 	await capture("first-password-480")
-	app.fields.current.text = "FictionalStudent!2026"
-	app.fields.replacement.text = "FictionalNew!2026"
+	check(not app.fields.has("current"), "first-time setup reuses the temporary password from sign-in")
+	app.fields.replacement.text = "Bago!582"
 	app.fields.confirmation.text = "different"
 	await app._submit_password()
 	check(app.screen == "password_change" and has_field_error("confirmation"), "mismatched passwords are rejected with modal validation")
-	app.fields.confirmation.text = "FictionalNew!2026"
+	app.fields.confirmation.text = "Bago!582"
 	await app._submit_password()
 	check(app.screen == "class_code", "changed password opens class-code setup for unassigned student")
 	dismiss_notices()
@@ -180,7 +180,7 @@ func _run() -> void:
 	app._sign_out()
 	app.show_login(true)
 	app.fields.identity.text = "sample.learner"
-	app.fields.password.text = "FictionalNew!2026"
+	app.fields.password.text = "Bago!582"
 	await app._submit_login()
 	check(app.screen == "student_home", "new password works on a new session without first-login loop")
 	backend.clear_session()
@@ -236,8 +236,8 @@ func teacher_journey() -> void:
 	app.fields.email.text = "native.%s@example.test" % Time.get_ticks_msec()
 	await app._teacher_details_next()
 	check(app.screen == "signup_password", "teacher details advance to password")
-	app.fields.replacement.text = "FictionalSignup!2026"
-	app.fields.confirmation.text = "FictionalSignup!2026"
+	app.fields.replacement.text = "Guro!529"
+	app.fields.confirmation.text = "Guro!529"
 	await capture("teacher-signup-password")
 	await app._teacher_password_next()
 	check(app.screen == "teacher_verify", "signup requests email verification")
@@ -258,12 +258,12 @@ func teacher_journey() -> void:
 	app.fields.verification.text = "12345678"
 	await app._teacher_verify()
 	check(app.screen == "teacher_new_password" and backend.token.is_empty(), "recovery session remains outside application session")
-	app.fields.replacement.text = "FictionalRecovered!2026"
-	app.fields.confirmation.text = "FictionalRecovered!2026"
+	app.fields.replacement.text = "Guro!740"
+	app.fields.confirmation.text = "Guro!740"
 	await app._teacher_password_next()
 	check(app.screen == "teacher_login" and backend.recovery_token.is_empty(), "password reset returns to sign-in and clears recovery token")
 	app.fields.identity.text = email
-	app.fields.password.text = "FictionalRecovered!2026"
+	app.fields.password.text = "Guro!740"
 	await app._submit_login()
 	check(app.screen == "teacher_home", "recovered password signs into teacher Home")
 	app._sign_out()
@@ -420,7 +420,7 @@ func form_guidance() -> void:
 	app.fields.name.text = "Guro Demo"
 	app.fields.email.text = "guro.demo@example.test"
 	await app._teacher_details_next()
-	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "teacher signup has a blank masked password with the minimum")
+	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "8 karakter" in app.fields.replacement.accessibility_description, "teacher signup has a blank masked password with the minimum")
 	var wide := String.chr(128512).repeat(19)
 	app.fields.replacement.text = wide
 	app.fields.confirmation.text = wide
@@ -436,9 +436,9 @@ func form_guidance() -> void:
 	app.show_teacher_verify()
 	check(app.fields.verification.text.is_empty() and "8-digit" in app.fields.verification.accessibility_name, "reset code has a visible format label")
 	app.show_teacher_password(true)
-	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "reset password uses the same blank field guidance")
+	check(app.fields.replacement.secret and app.fields.replacement.text.is_empty() and "8 karakter" in app.fields.replacement.accessibility_description, "reset password uses the same blank field guidance")
 	app.show_password_change()
-	check(app.fields.current.secret and app.fields.current.text.is_empty() and "15 karakter" in app.fields.replacement.accessibility_description, "student password setup keeps the new password hint and masks secrets")
+	check(app.fields.current.secret and app.fields.current.text.is_empty() and "8 karakter" in app.fields.replacement.accessibility_description, "student password setup keeps the new password hint and masks secrets")
 	app.fields.current.text = "Temporary!123456"
 	app.fields.replacement.text = wide
 	app.fields.confirmation.text = wide

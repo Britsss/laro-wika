@@ -65,7 +65,7 @@ func build(owner_workspace: Control, answer: LineEdit, answer_submit: Button, ke
 	if not voice_first:
 		speak = workspace.button("Pindutin para magsalita", func(): session.request_start(workspace, self), false, actions)
 	finish = workspace.button("Tapusin ang pagsasalita", session.stop, false, actions)
-	type_instead = workspace.student_ui.game_text_action(voice_panel, "I-type ang sagot", _show_typing)
+	type_instead = workspace.student_ui.game_text_action(voice_panel, "Isulat ang sagot", _show_typing)
 	if voice_first:
 		field.get_parent().hide()
 		submit.hide()
@@ -100,13 +100,13 @@ func _refresh() -> void:
 	type_instead.visible = not checking
 	status.text = {"permission":"Payagan ang mikropono upang magsimula.", "preparing":"Inihahanda ang mikropono…", "listening":"Nakikinig…", "processing":"Sinusuri ang sagot…", "checking":"Sinusuri ang sagot…"}.get(session.state, "")
 	if session.state == "idle" and retry_used:
-		status.text = "Hindi tugma ang nakilalang sagot. Subukan muli o i-type ang sagot."
+		status.text = "Hindi tugma ang nakilalang sagot. Subukan muli o isulat ang sagot."
 	elif session.state == "error":
 		match session.error_code:
 			"silence", "timeout":
-				status.text = "Hindi malinaw ang narinig. Subukan muli o i-type ang sagot."
+				status.text = "Hindi malinaw ang narinig. Subukan muli o isulat ang sagot."
 			"answer_check":
-				status.text = "Hindi nasuri ang sagot. Subukan muli o i-type ang sagot."
+				status.text = "Hindi nasuri ang sagot. Subukan muli o isulat ang sagot."
 			_:
 				status.text = preload("res://scripts/ReadAloudPanel.gd").error_message(session.error_code)
 	if voice_first and status.text.is_empty():

@@ -2,7 +2,7 @@ extends SceneTree
 ## Drives the workspace against a local, explicitly delayed HTTP fixture.
 
 const CLASSROOM := {"id":"local-class", "name":"Local class", "active":true}
-const PROFILE := {"id":"local-student", "display_name":"Local student", "must_change_password":false, "enrollment_confirmed":true}
+const PROFILE := {"id":"local-student", "display_name":"Old alias", "first_name":"Local", "last_name":"Student", "must_change_password":false, "enrollment_confirmed":true}
 const LESSON := {"id":"local-lesson", "content":{"title":"Local lesson", "description":"Reading fixture", "pages":["Una", "Pangalawa"], "questions":[], "activities":[]}}
 const SNAPSHOT := {"lessons":[LESSON], "reading":[], "attempts":[], "activity_attempts":[]}
 const ME := {"role":"student", "profile":PROFILE, "class":CLASSROOM}
@@ -54,6 +54,12 @@ func _run() -> void:
 	store.state.downloads[LESSON.id] = cached
 	store.workspace_checked_at = Time.get_ticks_msec()
 	store.progress.connect(func(): backend.offline_progress.emit())
+	backend.offline_store = store
+	backend.confirm_student_nickname("Mia")
+	var reopened = load("res://scripts/OfflineLearning.gd").new()
+	reopened.open(vault, backend.base_url, PROFILE.id)
+	backend.offline_store = reopened
+	_check(backend._restore_offline() and backend.student_greeting_name() == "Mia" and backend.student_enrolled_name() == "Local Student", "Offline reopening restores the nickname and enrolled name separately.")
 	backend.offline_store = store
 
 	root.get_node("GameAudio").set_preference("music", false, false)

@@ -7,10 +7,9 @@ import { passwordCompromised } from '../supabase/functions/_shared/password-scre
 import { readFile } from 'node:fs/promises';
 
 test('new passwords count code points and respect the UTF-8 provider limit', () => {
-  assert.doesNotThrow(() => assertPassword('a'.repeat(72)));
-  assert.doesNotThrow(() => assertPassword('😀'.repeat(18)));
-  assert.doesNotThrow(() => assertPassword(' asong tahimik '));
-  for (const password of ['a'.repeat(14), 'a'.repeat(73), '😀'.repeat(14), '😀'.repeat(19)])
+  for (const password of ['AañÑññ1!', 'A b c 1#', '😀'.repeat(17) + 'Aa1!'])
+    assert.doesNotThrow(() => assertPassword(password));
+  for (const password of ['Añbc1!x', '1234567!', 'Abcdefgh!', 'Abcdefg1', 'Abcdef1 ', 'ñABCDEF1!', 'Ñabcdef1!', 'Abcdef1😀', '😀'.repeat(17) + 'Aaa1!'])
     assert.throws(() => assertPassword(password), (e: AppError) => e.code === 'invalid_password');
 });
 

@@ -80,7 +80,7 @@ func render() -> void:
 				w.teacher_ui.detail_note("Kung nakuha na ang password, gamitin ang reset sa roster.")
 		"account_password":
 			input("current_password", "Kasalukuyang password", "", true)
-			input("new_password", "Bagong password", "", true)
+			input("new_password", "Bagong password", "", true).accessibility_description = Backend.NEW_PASSWORD_HINT
 			w.label(Backend.NEW_PASSWORD_HINT, 21, Color("626953"))
 			input("confirm_password", "Ulitin ang bagong password", "", true)
 			w.button("Palitan ang password", change_password)
@@ -171,7 +171,7 @@ func pending_notice() -> void:
 
 func retry_operation() -> void:
 	match operation.get("action", ""):
-		"update_student_profile": save_profile()
+		"update_student_nickname": save_nickname()
 		"update_student_avatar": save_avatar(str(operation.avatar_id))
 		_: resume()
 
@@ -188,26 +188,32 @@ func reset_student(student: Dictionary) -> void:
 		operation = {"action":"reset_password", "student_id":student.id, "operation_id":w._uuid()}
 		resume())
 
-func save_profile() -> void:
-	var value: String = w.edit_fields.display_name.text.strip_edges()
-	if value.is_empty() or value.length() > 120:
-		w.validation({"display_name":"Pangalan: gumamit ng 1–120 character."})
+func save_nickname() -> void:
+	if w.busy:
 		return
 	if operation.is_empty():
-		operation = {"action":"update_student_profile", "display_name":value, "operation_id":w._uuid()}
+		var nickname: String = w.edit_fields.nickname.text.strip_edges()
+		if nickname.length() > 120:
+			w.validation({"nickname":"Hanggang 120 karakter ang palayaw."})
+			return
+		operation = {"action":"update_student_nickname", "nickname":nickname, "operation_id":w._uuid()}
+	elif operation.get("action") != "update_student_nickname":
+		return
 	var result: Dictionary = await w.request(operation, true)
-	if result.has("error"):
-		if result.error.get("code", "") in ["display_name", "operation_conflict", "not_allowed"]:
-			operation = {}
-		elif result.error.get("code", "") in ["unconfirmed", "response", "service_unavailable", "provider", "network"]:
-			pending_notice()
+	var code := str(result.get("error", {}).get("code", ""))
+	if code in ["cancelled", "session_invalid", "session_expired"]:
+		return
+	if code in ["unconfirmed", "response", "service_unavailable", "provider", "network"] or (code.is_empty() and result.get("nickname") != operation.nickname):
+		pending_notice()
 		return
 	operation = {}
-	Backend.profile.display_name = result.display_name
+	if not code.is_empty():
+		return
+	Backend.confirm_student_nickname(result.nickname)
 	w.dirty = false
 	w.render()
 	w._reveal_student_row("profile", "AkoEditName")
-	message("Naka-save na ang iyong pangalan.", "success")
+	message("Inalis na ang iyong palayaw." if result.nickname.is_empty() else "Naka-save na ang iyong palayaw.", "success")
 
 func save_avatar(avatar: String) -> void:
 	if w.busy:
@@ -242,8 +248,9 @@ func change_password() -> void:
 	var errors := {}
 	if current.is_empty():
 		errors.current_password = "Ilagay ang kasalukuyang password."
-	if not Backend.new_password_valid(replacement):
-		errors.new_password = Backend.NEW_PASSWORD_HINT
+	var password_error := Backend.new_password_error(replacement)
+	if not password_error.is_empty():
+		errors.new_password = password_error
 	elif replacement == current:
 		errors.new_password = "Pumili ng password na iba sa kasalukuyan."
 	if replacement != w.edit_fields.confirm_password.text or w.edit_fields.confirm_password.text.is_empty():
