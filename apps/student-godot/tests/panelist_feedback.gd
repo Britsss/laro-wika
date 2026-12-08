@@ -129,7 +129,8 @@ func run() -> void:
 	ws.selected_class = {"id":"fictional-class", "name":"Kathang-isip na klase"}
 	ws.lesson = {"id":"fictional-lesson", "content":{"title":"Bayanihan sa paaralan", "questions":[]}}
 	ws.activity_ui.activity = {"id":"fictional-game", "mode":"multiple_choice", "title":"Pili-salita", "items":[{"id":"q1", "prompt":"Ano ang ibig sabihin ng maayos sa talata?", "choices":["Malinis at organisado", "Magulo", "Mabagal"]}]}
-	ws.activity_ui.record = {"kind":"assessment", "complete":true, "score":0, "answers":[{"correct":false, "response":1, "solution":0, "explanation":"Ang maayos ay malinis at organisado. Balikan ang paliwanag at ihambing ito sa iyong sagot."}]}
+	ws.activity_ui.record = {"lesson_id":ws.lesson.id, "activity_id":ws.activity_ui.activity.id,
+		"kind":"assessment", "complete":true, "score":0, "answers":[{"correct":false, "response":1, "solution":0, "explanation":"Ang maayos ay malinis at organisado. Balikan ang paliwanag at ihambing ito sa iyong sagot."}]}
 	ws.route = "activity_result"
 	for dimensions in [Vector2i(320,500), Vector2i(390,844), Vector2i(480,854), Vector2i(720,1280), Vector2i(1200,800)]:
 		DisplayServer.window_set_size(dimensions)
@@ -146,20 +147,21 @@ func run() -> void:
 	DisplayServer.window_set_size(Vector2i(480,854))
 	ws.render()
 	await settle()
-	var quick_mute := ws.body.find_child("QuickMute", true, false) as Button
-	check(quick_mute.get_theme_font("font") == preload("res://scripts/Typography.gd").font("button", 2.0), "quick mute uses the oversampled button font")
+	var audio_toggle := ws.body.find_child("AkoAudioToggle", true, false) as Button
+	audio_toggle.button_pressed = true
 	ws.shell.scroll.scroll_vertical = int(ws.shell.scroll.get_v_scroll_bar().max_value)
 	await capture("audio-settings")
-	check(ws.body.find_child("Audio_music", true, false) != null and quick_mute.is_visible_in_tree(), "settings and quick mute are reachable")
 	var music_switch: Button = ws.body.find_child("Audio_music", true, false)
+	var mute_switch: Button = ws.body.find_child("Audio_muted", true, false)
+	check(music_switch.is_visible_in_tree() and mute_switch.is_visible_in_tree(), "audio settings and mute are reachable")
 	music_switch.button_pressed = true
 	check(audio.music_enabled and music_switch.text.contains("naka-on"), "music control updates state and its visible label")
-	quick_mute.pressed.emit()
-	check(audio.muted and ws.body.find_child("Audio_muted", true, false).button_pressed, "quick mute synchronizes with settings")
-	check(quick_mute.text == "Ibalik ang tunog" and quick_mute.accessibility_name == quick_mute.text, "muted quick action shows and announces how to restore sound")
+	mute_switch.button_pressed = true
+	check(audio.muted and audio_toggle.text.contains("Naka-mute"), "mute updates the audio settings status")
+	check(mute_switch.text.contains("naka-on") and mute_switch.accessibility_name == mute_switch.text, "mute shows and announces its active state")
 	await capture("audio-settings-muted")
-	quick_mute.pressed.emit()
-	check(not audio.muted and quick_mute.text == "I-mute ang lahat" and quick_mute.accessibility_name == quick_mute.text, "quick action restores sound and its original label")
+	mute_switch.button_pressed = false
+	check(not audio.muted and audio_toggle.text.contains("Naka-on"), "unmuting restores sound and the audio settings status")
 	audio.set_preference("music", false)
 	ws.route = "activity_play"
 	ws.activity_ui.record = {"id":"fictional-attempt", "kind":"assessment", "state":"active", "answers":[]}
@@ -169,9 +171,9 @@ func run() -> void:
 	await settle()
 	var selected: Button
 	for target in ws.target_buttons:
-		if target.text == "✓ Magulo":
+		if target.text == "Magulo":
 			selected = target
-	check(selected != null and selected.button_pressed, "selected answer exposes its pressed state")
+	check(selected != null and selected.button_pressed and selected.accessibility_description == "Napili", "selected answer exposes its pressed state")
 	check(ws.body.find_child("ActivityProgress", true, false).value == 0, "unsubmitted choices never advance progress")
 	await capture("selected-answer")
 	ws.route = "home"
