@@ -130,7 +130,7 @@ func run() -> void:
 	check(b.token.is_empty() and vault.value.is_empty(), "late refresh cannot resurrect signed-out account")
 	b._accept_session(pair())
 	b.replies.assign([pair("recovery", "recovery-id")])
-	await b.teacher_verify("fictional@example.test", "12345678", true, "")
+	await b.teacher_verify("fictional@example.test", "12345678", true)
 	check(b.user_id == "fictional-id" and b.recovery_token == "access-recovery", "recovery session stays separate from ordinary account")
 	check(not vault.value.contains("access-recovery"), "recovery credentials never persist")
 	b.clear_session()

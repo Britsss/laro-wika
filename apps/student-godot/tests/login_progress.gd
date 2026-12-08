@@ -78,6 +78,10 @@ func run() -> void:
 			check(progress.visible and progress.get_global_rect() == app.get_global_rect(), "progress fills the viewport")
 			var words: Label = progress.find_child("ProgressMessage", true, false)
 			check(words != null and words.is_visible_in_tree() and words.text == "Kumokonekta", "connecting has visible status text")
+			var canvas := root.get_stretch_transform()
+			var panel: Control = progress._status
+			check(words != null and absf(words.get_theme_font_size("font_size") * canvas.get_scale().y - 16.0) <= 1, "connecting label matches the desktop gallery size")
+			check(absf((canvas * panel.get_global_rect()).size.x - 320.0) <= 1, "connecting panel matches the desktop gallery width")
 			check(progress.accessibility_name == "Kumokonekta" and progress.find_child("ProgressMark", true, false).is_processing() == (height == 844), "accessible progress respects motion preference")
 			check(app.find_child("StatusContainer", true, false) == null and scroll.scroll_vertical == offset, "pending preserves form position")
 			var output := OS.get_environment("LW_QA_OUTPUT")

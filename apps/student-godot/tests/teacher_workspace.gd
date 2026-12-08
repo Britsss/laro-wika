@@ -103,8 +103,8 @@ func run() -> void:
 	search.text_changed.emit(search.text)
 	check(search.has_focus(),"search retains keyboard focus")
 	var count := 0
-	for child in ws.body.get_children():
-		if child.has_meta("search_text") and child.visible:
+	for child in ws.find_child("TeacherClassResults", true, false).get_children():
+		if child.has_meta("search_text") and child.is_visible_in_tree():
 			count += 1
 	check(count == 1,"class search filters visible rows")
 	search.text = "missing"
@@ -115,8 +115,8 @@ func run() -> void:
 	ws.teacher_ui.lesson_filters["c1"] = "draft"
 	ws.render()
 	count = 0
-	for child in ws.body.get_children():
-		if child.has_meta("search_text") and child.visible:
+	for child in ws.body.find_children("*", "Control", true, false):
+		if child.has_meta("filter_category") and child.is_visible_in_tree():
 			count += 1
 	check(count == 1,"draft filter excludes publication")
 	ws.teacher_ui.lesson_filters["c1"] = "all"
@@ -129,7 +129,9 @@ func run() -> void:
 	check(ws.find_child("ConfirmPublication",true,false).disabled,"busy cleanup preserves approval requirement")
 	ws.find_child("PublicationApproval",true,false).button_pressed = true
 	check(not ws.find_child("ConfirmPublication",true,false).disabled,"approval enables publication")
-	check(ws.find_child("TeacherClassSelector",true,false).disabled,"target class locked during publication review")
+	var selector := ws.find_child("TeacherClassSelector",true,false) as Button
+	var publish := ws.find_child("ConfirmPublication",true,false) as Button
+	check((selector == null or selector.disabled) and str(classroom.name) in publish.accessibility_name,"target class fixed during publication review")
 	ws.route = "reports"
 	ws.render()
 	check(ws.find_child("TeacherReportProgress",true,false).value == 0,"missing reading remains zero completed, no assessment invented")

@@ -1,7 +1,7 @@
 import { Document, Packer, Paragraph, Table, TableCell, TableRow, TextRun, WidthType } from 'docx';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-const directory = resolve('apps/teacher-web/public/templates');
+const directory = resolve('apps/teacher-web/templates');
 await mkdir(directory, { recursive: true });
 await writeFile(resolve(directory, 'student-roster.csv'), 'username,first_name,last_name\r\nexample.ana,Ana,Santos\r\nexample.luis,Luis,Reyes\r\n');
 const table = new Table({ width: { size: 100, type: WidthType.PERCENTAGE }, rows:

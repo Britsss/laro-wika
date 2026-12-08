@@ -2,8 +2,30 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createFixture, classId, otherClassId, teacherId } from './support.ts';
 import { accountAction, studentAction } from '../supabase/functions/_shared/service.ts';
-import { AppError, temporaryPassword } from '../supabase/functions/_shared/contracts.ts';
+import { AppError, assertPassword, temporaryPassword } from '../supabase/functions/_shared/contracts.ts';
+import { passwordCompromised } from '../supabase/functions/_shared/password-screening.ts';
 import { readFile } from 'node:fs/promises';
+
+test('new passwords count code points and respect the UTF-8 provider limit', () => {
+  for (const password of ['AañÑññ1!', 'A b c 1#', '😀'.repeat(17) + 'Aa1!'])
+    assert.doesNotThrow(() => assertPassword(password));
+  for (const password of ['Añbc1!x', '1234567!', 'Abcdefgh!', 'Abcdefg1', 'Abcdef1 ', 'ñABCDEF1!', 'Ñabcdef1!', 'Abcdef1😀', '😀'.repeat(17) + 'Aaa1!'])
+    assert.throws(() => assertPassword(password), (e: AppError) => e.code === 'invalid_password');
+});
+
+test('compromised password screening sends a padded hash prefix and rejects unavailable results', async () => {
+  const password = 'Fictional screening example';
+  const sha = Buffer.from(await crypto.subtle.digest('SHA-1', new TextEncoder().encode(password))).toString('hex').toUpperCase();
+  const request = async (url: RequestInfo | URL, init?: RequestInit) => {
+    assert.equal(url, 'https://api.pwnedpasswords.com/range/' + sha.slice(0, 5));
+    assert.equal(new Headers(init?.headers).get('Add-Padding'), 'true');
+    return new Response(sha.slice(5) + ':2\r\n');
+  };
+  assert.equal(await passwordCompromised(password, request), true);
+  assert.equal(await passwordCompromised(password, async () => new Response(sha.slice(5) + ':0')), false);
+  await assert.rejects(() => passwordCompromised(password, async () => new Response('unavailable', { status: 503 })),
+    (e: AppError) => e.code === 'password_check_unavailable');
+});
 
 test('confirmed signup and resend are accepted without creating a code or changing the password', async () => {
   const f = await createFixture();
@@ -14,7 +36,7 @@ test('confirmed signup and resend are accepted without creating a code or changi
     assert.notEqual(duplicate.id, teacherId);
     assert.deepEqual(await f.authRequest('resend', { email, type: 'signup' }), {});
     assert.equal(f.emailCodes.has(email), false);
-    await assert.rejects(() => f.authRequest('verify', { email, token: '12345678', type: 'email' }), AppError);
+    await assert.rejects(() => f.authRequest('verify', { email, token: '12345678', type: 'signup' }), AppError);
     assert.ok(await f.services.auth.signIn(email, 'FictionalTeacher!2026'));
     assert.equal(await f.services.auth.signIn(email, 'DifferentSignup!2026'), null);
     assert.deepEqual(await f.authRequest('resend', { email: 'unknown@example.test', type: 'signup' }), {});
@@ -54,16 +76,18 @@ test('teacher signup requires verified email; onboarding retries preserve identi
     const email = 'new@example.test';
     await f.authRequest('signup', { email, password: 'FictionalTeacher!2026', data: { display_name: 'New Teacher' } });
     assert.equal(await f.services.auth.signIn(email, 'FictionalTeacher!2026'), null);
-    await assert.rejects(() => f.authRequest('verify', { email, token: '00000000', type: 'email' }), AppError);
-    const verified = await f.authRequest('verify', { email, token: '12345678', type: 'email' });
+    await assert.rejects(() => f.authRequest('verify', { email, token: '00000000', type: 'signup' }), AppError);
+    const verified = await f.authRequest('verify', { email, token: '12345678', type: 'signup' });
     await assert.rejects(() => accountAction(f.services, verified.access_token, { action: 'me' }), AppError);
-    const onboard = await accountAction(f.services, verified.access_token, { action: 'onboard_teacher', display_name: 'New Teacher' });
+    await assert.rejects(() => accountAction(f.services, verified.access_token, { action: 'onboard_teacher', display_name: 'New Teacher' }), AppError);
+    const signedIn = (await f.services.auth.signIn(email, 'FictionalTeacher!2026'))!;
+    const onboard = await accountAction(f.services, signedIn.access_token, { action: 'onboard_teacher', display_name: 'New Teacher' });
     assert.equal(onboard.role, 'teacher');
-    await accountAction(f.services, verified.access_token, { action: 'onboard_teacher', display_name: 'Different' });
-    const { profile } = await accountAction(f.services, verified.access_token, { action: 'me' });
+    await accountAction(f.services, signedIn.access_token, { action: 'onboard_teacher', display_name: 'Different' });
+    const { profile } = await accountAction(f.services, signedIn.access_token, { action: 'me' });
     assert.equal(profile.display_name, 'New Teacher');
     assert.equal(profile.email, email);
-    assert.deepEqual((await accountAction(f.services, verified.access_token, { action: 'classes' })).classes, []);
+    assert.deepEqual((await accountAction(f.services, signedIn.access_token, { action: 'classes' })).classes, []);
     const id = await f.services.auth.create('student@students.larowika.invalid', 'FictionalStudent!2026', { lw_role: 'student' });
     const student = await f.services.auth.signIn('student@students.larowika.invalid', 'FictionalStudent!2026');
     assert.ok(id);
@@ -84,11 +108,25 @@ test('recovery codes expire, enforce cooldown, are one-time and replace password
     await assert.rejects(() => f.authRequest('verify', { email, token: '12345678', type: 'recovery' }), AppError);
     f.emailCodes.get(email)!.sent = 0;
     await f.authRequest('recover', { email });
+    await assert.rejects(() => f.authRequest('verify', { email, token: '12345678', type: 'signup' }), AppError);
     const session = await f.authRequest('verify', { email, token: '12345678', type: 'recovery' });
+    await assert.rejects(() => accountAction(f.services, session.access_token, { action: 'me' }), (e: AppError) => e.code === 'session_invalid');
+    const oldSession = f.sessions.get(f.teacherToken)!;
+    async function classCount(claims: object) {
+      await f.db.query("select set_config('request.jwt.claim.sub',$1,false), set_config('request.jwt.claims',$2,false)", [teacherId, JSON.stringify(claims)]);
+      await f.db.exec('set role authenticated');
+      try { return (await f.db.query('select id from public.lw_classes')).rows.length; }
+      finally { await f.db.exec('reset role'); }
+    }
+    assert.equal(await classCount(session.user), 0);
+    assert.equal(await classCount(oldSession), 1);
     await assert.rejects(() => f.authRequest('verify', { email, token: '12345678', type: 'recovery' }), AppError);
     await f.authRequest('user', { password: 'FictionalReset!2026' }, session.access_token);
     await f.authRequest('logout?scope=global', {}, session.access_token);
     assert.equal(await f.services.auth.user(f.teacherToken), null);
+    assert.equal(await classCount(oldSession), 0);
+    f.sessions.set(f.teacherToken, oldSession); // A still-valid JWT can outlive the revoked provider session.
+    await assert.rejects(() => accountAction(f.services, f.teacherToken, { action: 'me' }), (e: AppError) => e.code === 'session_invalid');
     assert.equal(await f.services.auth.signIn(email, 'FictionalTeacher!2026'), null);
     assert.ok(await f.services.auth.signIn(email, 'FictionalReset!2026'));
     assert.deepEqual(await f.authRequest('recover', { email: 'unknown@example.test' }), {});
@@ -105,6 +143,13 @@ test('new imports gate enrollment, hide class details and atomically join only t
     assert.equal(student.issuing_teacher_id, teacherId);
     assert.equal(student.enrollment_confirmed, false);
     const login = await studentAction(f.services, '', { action: 'login', username: student.username, password: await temporaryPassword(f.services.secret, student.id) }, 'test');
+    const body = { action: 'change_password', current_password: await temporaryPassword(f.services.secret, student.id), new_password: 'FictionalReplacement!2026' };
+    f.services.auth.passwordCompromised = async () => true;
+    await assert.rejects(() => studentAction(f.services, login.session.access_token, body, 'test'), (e: AppError) => e.code === 'weak_password');
+    f.services.auth.passwordCompromised = async () => { throw new AppError(503, 'password_check_unavailable', 'Unavailable'); };
+    await assert.rejects(() => studentAction(f.services, login.session.access_token, body, 'test'), (e: AppError) => e.code === 'password_check_unavailable');
+    assert.equal((await f.services.store.one('lw_students', { id: student.id }))?.password_version, student.password_version);
+    f.services.auth.passwordCompromised = async () => false;
     assert.equal((await accountAction(f.services, login.session.access_token, { action: 'me' })).class, null);
     const classroom = (await f.services.store.one('lw_classes', { id: classId }))!;
     await assert.rejects(() => accountAction(f.services, login.session.access_token, { action: 'lookup_class', code: classroom.code }), AppError);

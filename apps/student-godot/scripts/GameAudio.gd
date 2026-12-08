@@ -1,5 +1,6 @@
 extends Node
 ## Presentation only: confirmed events enter here, never score or account writes.
+const UiIcon := preload("res://scripts/UiIcon.gd")
 signal preferences_changed
 signal cue_started(cue: String)
 signal microphone_started
@@ -280,41 +281,72 @@ func _notification(what: int) -> void:
 		_mix()
 		_sync_music()
 
-func controls(workspace) -> void:
-	workspace.label("Tunog at musika", 30)
-	workspace.label("Naka-save sa device na ito. Magagamit ang lahat ng gawain kahit walang tunog.", 23)
-	for entry in [["effects", "Mga tunog ng laro", effects_enabled], ["music", "Musika sa background", music_enabled], ["muted", "I-mute ang lahat", muted]]:
-		var toggle: Button = workspace.button(entry[1], func(): pass, true)
+func controls(workspace, parent: VBoxContainer) -> void:
+	parent.add_child(workspace.text_label("Naka-save sa device na ito.", 23))
+	for entry in [["muted", "I-mute ang lahat"], ["effects", "Mga tunog ng laro"], ["music", "Musika sa background"]]:
+		var toggle: Button = workspace.button(entry[1], func(): pass, true, parent)
 		toggle.name = "Audio_" + str(entry[0])
+		toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
 		toggle.set_meta("audio_silent", true)
 		toggle.toggle_mode = true
 		toggle.toggled.connect(func(value: bool): set_preference(entry[0], value))
 		var sync := func():
 			var enabled: bool = {"effects":effects_enabled, "music":music_enabled, "muted":muted}[entry[0]]
 			toggle.set_pressed_no_signal(enabled)
-			toggle.text = ("✓ " if enabled else "○ ") + entry[1] + (" · naka-on" if enabled else " · naka-off")
+			toggle.text = entry[1] + (" · naka-on" if enabled else " · naka-off")
+			UiIcon.button(toggle, UiIcon.CHECK if enabled else UiIcon.UNSELECTED)
 			toggle.accessibility_name = toggle.text
-			var surface = workspace.style(Color("eee0f8") if enabled else Color("fffaf0"), Color("6741a5") if enabled else Color("d9cbb5"))
-			toggle.add_theme_stylebox_override("normal", surface)
-			toggle.add_theme_stylebox_override("hover", surface)
+			var surface: StyleBoxFlat = workspace.shell.home_box(Color("efe5f8") if enabled else Color("fffdf6"), Color("9e80bd") if enabled else Color("d9cbb5"), 12, 0, 10)
+			for state in ["normal", "hover", "pressed", "hover_pressed"]:
+				toggle.add_theme_stylebox_override(state, surface)
 		sync.call()
 		preferences_changed.connect(sync)
 		toggle.tree_exiting.connect(func(): preferences_changed.disconnect(sync), CONNECT_ONE_SHOT)
 	for entry in [["effects_volume", "Lakas ng mga tunog", effects_volume], ["music_volume", "Lakas ng musika", music_volume]]:
-		var caption: Label = workspace.label(entry[1] + ": " + str(roundi(entry[2]*100)) + "%", 24)
-		var slider := HSlider.new()
-		slider.name = "Audio_" + entry[0]
-		slider.accessibility_name = entry[1]
-		slider.min_value = 0
-		slider.max_value = 1
-		slider.step = 0.05
-		slider.value = entry[2]
-		slider.custom_minimum_size.y = 72
-		slider.add_to_group("workspace_targets")
-		workspace.body.add_child(slider)
-		slider.value_changed.connect(func(value: float):
-			set_preference(entry[0], value)
-			caption.text = entry[1] + ": " + str(roundi(value*100)) + "%")
+		_volume_control(parent, workspace.text_label("", 24), entry[0], entry[1], entry[2], false)
+
+func interface_controls(workspace, parent: VBoxContainer) -> void:
+	_interface_switch(workspace, parent, "TeacherInterfaceSounds", "Mga tunog ng interface", "effects")
+	var caption: Label = workspace.shell.home_text("", 18 if workspace.large_text else 15, Color("625842"))
+	var volume := _volume_control(parent, caption, "effects_volume", "Lakas ng tunog", effects_volume, true)
+	volume.focus_entered.connect(func(): workspace.shell._reveal_home_focus.call_deferred(volume))
+	_interface_switch(workspace, parent, "TeacherMuteAudio", "I-mute ang lahat", "muted")
+
+func _interface_switch(workspace, parent: VBoxContainer, name: String, title: String, key: String) -> void:
+	var toggle := CheckButton.new()
+	toggle.name = name
+	toggle.text = title
+	toggle.accessibility_name = title
+	toggle.custom_minimum_size.y = 48
+	Presentation.style_setting_switch(toggle, true)
+	toggle.add_theme_font_size_override("font_size", 19 if workspace.large_text else 16)
+	parent.add_child(toggle)
+	toggle.focus_entered.connect(func(): workspace.shell._reveal_home_focus.call_deferred(toggle))
+	var sync := func(): toggle.set_pressed_no_signal(muted if key == "muted" else effects_enabled)
+	sync.call()
+	toggle.toggled.connect(func(value: bool): set_preference(key, value))
+	preferences_changed.connect(sync)
+	toggle.tree_exiting.connect(func(): preferences_changed.disconnect(sync), CONNECT_ONE_SHOT)
+
+func _volume_control(parent: VBoxContainer, caption: Label, key: String, title: String, value: float, teacher: bool) -> HSlider:
+	var slider := HSlider.new()
+	Presentation.style_setting_slider(slider, teacher)
+	slider.name = "Audio_" + key
+	slider.accessibility_name = title
+	slider.min_value = 0
+	slider.max_value = 1
+	slider.step = 0.05
+	slider.value = value
+	slider.custom_minimum_size.y = 48
+	slider.add_to_group("workspace_targets")
+	parent.add_child(caption)
+	parent.add_child(slider)
+	var update := func(level: float): caption.text = title + ": " + str(roundi(level * 100)) + "%"
+	update.call(value)
+	slider.value_changed.connect(func(level: float):
+		set_preference(key, level)
+		update.call(level))
+	return slider
 
 func mute_button(parent: Control, pixel_layout := false) -> void:
 	var control := Button.new()

@@ -8,7 +8,7 @@ const state=JSON.parse(await readFile('.local/teacher-verification.json','utf8')
 const headers={apikey:key,'Content-Type':'application/json'};
 async function call(path:string,body:unknown,token?:string){
  const response=await fetch(url+path,{method:'POST',headers:{...headers,...(token?{Authorization:'Bearer '+token}:{})},body:JSON.stringify(body),signal:AbortSignal.timeout(30000)});
- const data=await response.json();
+ const data=response.status===204?{}:await response.json();
  if(!response.ok)throw new Error('Verification step failed (HTTP '+response.status+', '+String(data.error_code??data.error?.code??'request_failed')+').');
  return data;
 }
@@ -24,10 +24,15 @@ try{
  } else {
   process.loadEnvFile('.local/teacher-code.env');const code=process.env.TEACHER_OTP??'';
   if(!/^\d{8}$/.test(code))throw new Error('Enter the eight-digit code privately in .local/teacher-code.env first.');
-  let session:any;
-  try{session=await call('/auth/v1/verify',{email:state.email,token:code,type:'email'});}
+  const password=process.env.LW_HOSTED_TEACHER_PASSWORD;
+  if(!password)throw new Error('Supply LW_HOSTED_TEACHER_PASSWORD privately before verifying the signup code.');
+  let verification:any;
+  try{verification=await call('/auth/v1/verify',{email:state.email,token:code,type:'signup'});}
   finally{await writeFile('.local/teacher-code.env','TEACHER_OTP=\n');}
-  if(!session.access_token)throw new Error('Verification did not return an authenticated session.');
+  if(!verification.access_token)throw new Error('Verification did not return an email-code session.');
+  await call('/auth/v1/logout?scope=local',{},verification.access_token);
+  const session=await call('/auth/v1/token?grant_type=password',{email:state.email,password});
+  if(!session.access_token)throw new Error('Password sign-in did not return an authenticated session.');
   await call('/functions/v1/account-api',{action:'onboard_teacher',display_name:'Gurong Pagsubok'},session.access_token);
   const me=await call('/functions/v1/account-api',{action:'me'},session.access_token);
   if(me.role!=='teacher')throw new Error('Verified profile is not a teacher.');

@@ -1,5 +1,20 @@
 # Milestone achievements and badges
 
+## Hosted rollout on 4 December 2026
+
+The hosted learning project serves **36 badges in 11 categories**. The rollout added 40 historical awards across four learners and preserved the original award records, including their dates. The `learning-api` version 7 deployment extended the existing hosted workspace response with the game and combination counts.
+
+The hosted migration history records `20261203230855_rollout_achievement_collection` as one transaction. It contains these local migrations, applied after the lesson archive migration already on the hosted database:
+
+- `202612030001_published_lesson_revisions`
+- `20261203020420_expanded_achievement_badges`
+- `20261203113203_recorded_game_attempts`
+- `20261203120000_achievement_collection`
+
+Reconcile these four local versions against the combined hosted record before running a bulk migration push. The rollout SQL and local rehearsal are in the `badge-rollout-20261204` output folder.
+
+## Original six-badge rollout
+
 28 October 2026 · prototype workspace `C:\Laro't Wika\prototype`
 
 The native student Progreso screen includes **Mga Nakamit**, with six automatic completion badges. Teachers see earned badges in each student's native report detail. The teacher web companion remains focused on roster uploads. These awards recognize completed activities, not measured comprehension, mastery, or academic grades.

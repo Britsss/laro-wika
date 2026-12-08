@@ -15,7 +15,8 @@ major_version = 17
 enabled = true
 site_url = "http://127.0.0.1:4180"
 enable_signup = true
-minimum_password_length = 12
+minimum_password_length = 8
+password_requirements = "lower_upper_letters_digits_symbols"
 [auth.email]
 enable_signup = true
 enable_confirmations = true

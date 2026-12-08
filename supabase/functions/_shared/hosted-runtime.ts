@@ -30,7 +30,7 @@ export function hostedHandler(endpoint:'account-api'|'student-session'|'learning
  let services:Promise<Services>|undefined;
  return async(request:Request)=>{
   const origins=(read('ALLOWED_ORIGINS')??'https://larotwika.freedev.app').split(',').map(x=>x.trim());
-  try {services??=load();return await handler(await services,endpoint,origins)(request);}
+  try {services??=load();return await handler(await services,endpoint,origins,read('LW_TRUST_CLOUDFLARE_CLIENT_IP') === 'true')(request);}
   catch {
    services=undefined; // Configuration can recover without caching a failed init.
    const origin=request.headers.get('origin');

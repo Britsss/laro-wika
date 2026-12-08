@@ -44,10 +44,7 @@ func surface(name: String) -> void:
 			check(dimensions.y >= 43.9, "44px target " + name)
 			if target.get_parent() is LineEdit:
 				check(dimensions.x >= 43.9, "44px eye width " + name)
-	if name.begins_with("registered-email"):
-		check(root.get_node("Notifications").has_modal(), "duplicate signup opens an actionable modal " + name)
-	else:
-		check(scroll.scroll_vertical == 0, "navigation starts at top " + name)
+	check(scroll.scroll_vertical == 0, "navigation starts at top " + name)
 	await capture(name)
 	var header_y := header.global_position.y
 	scroll.scroll_vertical = 100000
@@ -123,16 +120,7 @@ func run() -> void:
 		await capture("verify-error" + suffix)
 		app.find_child("ChangeVerificationEmail",true,false).pressed.emit()
 		check(app.screen == "teacher_details" and app.fields.email.text == app.draft.email, "change email preserves address " + suffix)
-		app.show_teacher_registered_email()
-		await surface("registered-email" + suffix)
-		check(has_field_error("email") and not app.fields.has("verification"), "registered email error has no OTP field " + suffix)
-		var notices := root.get_node("Notifications")
-		notices.current.get_ok_button().pressed.emit()
-		check(app.screen == "teacher_login", "duplicate-email sign-in opens login " + suffix)
-		app.show_teacher_registered_email()
-		await settle()
-		notices.current.get_cancel_button().pressed.emit()
-		check(app.screen == "teacher_details" and app.teacher_flow == "recovery", "duplicate-email alternate opens recovery " + suffix)
+		app._start_teacher("recovery")
 		await surface("recovery" + suffix)
 		app.show_teacher_password(true)
 		await surface("reset" + suffix)
@@ -150,6 +138,7 @@ func run() -> void:
 	app.fields.confirmation.grab_focus()
 	root.get_node("KeyboardLayout")._set_test_height(300)
 	await settle()
+	await RenderingServer.frame_post_draw
 	var teacher_scale: float = app.get_node("EntryFrame").scale.y * root.get_stretch_transform().get_scale().y
 	check(absf(app.get_node("EntryFrame").size.y * teacher_scale - 544) < 1, "keyboard shortens the form frame")
 	var scroll: ScrollContainer = app.find_child("PageScroll",true,false)
@@ -286,13 +275,6 @@ func teacher_behaviors() -> void:
 	await settle()
 	check(not app.resend_button.disabled and app.resend_button.text == "Humiling ng bagong code", "resend re-enables when timer expires")
 	var backend := root.get_node("Backend")
-	for duplicate in [{"identities": []}, {"user": {"identities": []}, "session": null}]:
-		check(backend._teacher_signup_result(duplicate).get("error", {}).get("code") == "user_already_exists", "raw and wrapped obfuscated duplicate signup are rejected")
-	var new_user := {"identities": [{"provider": "email"}]}
-	check(backend._teacher_signup_result(new_user) == new_user, "new unconfirmed email identity is allowed to continue")
-	check(not backend._teacher_signup_result({}).has("error"), "missing identity information is not misclassified as a registered account")
-	var provider_error := {"error": {"code": "user_already_exists", "message": "User already registered"}}
-	check(backend._teacher_signup_result(provider_error) == provider_error, "explicit duplicate provider error is preserved")
 	var previous_url: String = backend.base_url
 	backend.base_url = ""
 	app.fields.verification.text = "12345678"

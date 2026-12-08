@@ -30,7 +30,7 @@ func inspect(node: Node) -> void:
 		check(font is FontVariation, "explicit weight rather than asset Light default: " + str(node.get_path()))
 		if font is FontVariation:
 			var weight: int = font.variation_opentype.get("wght", 300)
-			check(weight >= 400 and weight <= 600, "readable role weight: " + str(node.get_path()))
+			check(weight >= 400 and weight <= (650 if node is Button else 600), "readable role weight: " + str(node.get_path()))
 			check(not font.base_font is FontVariation, "no stacked font variations: " + str(node.get_path()))
 			groups[str(weight)] = groups.get(str(weight), 0) + 1
 	for child in node.get_children():

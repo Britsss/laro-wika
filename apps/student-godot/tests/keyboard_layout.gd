@@ -86,6 +86,74 @@ func entry_checks() -> void:
 	DisplayServer.window_set_size(Vector2i(320, 640))
 	await settle()
 
+func welcome_artwork() -> Array[Control]:
+	var frame := app.get_node("EntryFrame")
+	return [
+		frame.find_child("WelcomeLogo", true, false) as Control,
+		frame.find_child("WelcomeCast", true, false) as Control,
+	]
+
+func check_welcome_centered(artwork: Array[Control], context: String) -> void:
+	var frame := app.get_node("EntryFrame") as Control
+	var center := pixels(frame).get_center().x
+	for image in artwork:
+		check(absf(pixels(image).get_center().x - center) < 2, str(image.name) + " stays centered " + context)
+
+func welcome_return_checks() -> void:
+	var motion := root.get_node("Motion")
+	for student in [true, false]:
+		for reduced in [false, true]:
+			motion.set_reduced(reduced, false)
+			for resized in [false, true]:
+				var dimensions := Vector2i(390, 844) if resized else Vector2i(320, 640)
+				var context := "(student=%s, reduced motion=%s, window resizes=%s)" % [student, reduced, resized]
+				DisplayServer.window_set_size(dimensions)
+				app.show_landing()
+				await create_timer(0.35).timeout
+				await settle()
+				var original: Array[Rect2] = []
+				for image in welcome_artwork():
+					original.append(pixels(image))
+
+				app.show_login(student)
+				await settle()
+				app.fields.password.grab_focus()
+				if resized:
+					DisplayServer.window_set_size(Vector2i(dimensions.x, dimensions.y - 300))
+				keyboard._set_test_height(300)
+				await settle()
+				var sign_in := app.get_node("EntryFrame")
+				var back := sign_in.compact_header.find_children("*", "Button", true, false)[0] as Button
+				check(app.fields.password.has_focus() and back.is_visible_in_tree(), "back button is available while typing " + context)
+				back.pressed.emit()
+				await RenderingServer.frame_post_draw
+				check(app.screen == "landing" and keyboard.height > 0, "back returns before the keyboard closes " + context)
+				var artwork := welcome_artwork()
+				var frame := app.get_node("EntryFrame") as Control
+				check(pixels(frame).is_equal_approx(keyboard.area_pixels(false)), "welcome uses the full window " + context)
+				check_welcome_centered(artwork, "before keyboard closes " + context)
+
+				DisplayServer.window_set_size(dimensions)
+				keyboard._set_test_height(0)
+				for sample in range(5):
+					await process_frame
+					await RenderingServer.frame_post_draw
+					check_welcome_centered(artwork, "during keyboard close " + context)
+				await create_timer(0.35).timeout
+				await settle()
+				for index in range(artwork.size()):
+					check(pixels(artwork[index]).is_equal_approx(original[index]), str(artwork[index].name) + " returns to its initial bounds " + context)
+		app.show_login(student)
+		await settle()
+		app.fields.password.grab_focus()
+		keyboard._set_test_height(300)
+		var sign_in_screen: String = app.screen
+		app._notification(Control.NOTIFICATION_WM_GO_BACK_REQUEST)
+		check(app.screen == sign_in_screen and keyboard.height == 0, "first system Back dismisses keyboard on " + sign_in_screen)
+		app._notification(Control.NOTIFICATION_WM_GO_BACK_REQUEST)
+		check(app.screen == "landing", "second system Back returns to the role picker from " + sign_in_screen)
+	motion.set_reduced(true, false)
+
 func nested_pane_check() -> void:
 	var surface := Control.new()
 	root.add_child(surface)
@@ -144,6 +212,8 @@ func workspace_checks() -> void:
 	workspace.render()
 	await settle()
 	var passage: TextEdit = workspace.edit_fields.page_0
+	passage.custom_minimum_size.y = 480
+	await settle()
 	passage.set_caret_line(22)
 	passage.set_caret_column(3)
 	passage.grab_focus()
@@ -178,7 +248,9 @@ func workspace_checks() -> void:
 	workspace.render()
 	await settle()
 	keyboard._set_test_height(300)
-	await show_field(workspace.edit_fields.display_name, workspace.shell.scroll, "student profile name is visible")
+	workspace.find_child("AkoEditProfile", true, false).pressed.emit()
+	workspace.find_child("AkoEditName", true, false).pressed.emit()
+	await show_field(workspace.edit_fields.nickname, workspace.shell.scroll, "student nickname is visible")
 	check(not workspace.shell.tabs.is_visible_in_tree(), "student tabs are hidden while editing")
 	workspace.selected_class = {"id":"keyboard-class","name":"Fictional class","active":true}
 	workspace.lesson = {"id":"keyboard-lesson","content":{"title":"Sample lesson"}}
@@ -198,7 +270,7 @@ func workspace_checks() -> void:
 	keyboard._set_test_height(0)
 	await settle()
 	check(answer == workspace.edit_fields.written_response and workspace.activity_ui.response == "wika", "game input survives dismissal")
-	check(workspace.shell.tabs.is_visible_in_tree(), "student tabs return on dismissal")
+	check(not workspace.shell.tabs.is_visible_in_tree() and workspace.shell.compact_header.is_visible_in_tree(), "typed game stays full screen on keyboard dismissal")
 	workspace.free()
 
 func modal_checks() -> void:
@@ -234,6 +306,81 @@ func modal_checks() -> void:
 	check(progress.visible and keyboard.area_pixels().grow(1).encloses(pixels(progress._status)), "blocking progress stays above the keyboard")
 	app._set_busy(false)
 
+func check_phone_header(header: Control, title: String, teacher: bool, expected_height: float) -> void:
+	var back := header.find_children("*", "Button", true, false).front() as Button
+	var caption := header.find_children("*", "Label", true, false).front() as Label
+	var paper := header.get_theme_stylebox("panel") as StyleBoxFlat
+	var bounds := pixels(header)
+	check(header.is_visible_in_tree() and absf(bounds.size.y - expected_height) <= 3, title + " uses the reference height")
+	check(caption.text == title and caption.get_theme_color("font_color") == Color("315a3c" if teacher else "503473"), title + " keeps its title and role color")
+	check(paper.bg_color == Color("f3f5e6" if teacher else "f5edf9"), title + " keeps its role background")
+	check(bounds.grow(1).encloses(pixels(back)) and bounds.grow(1).encloses(pixels(caption)), title + " keeps the back button and title inside the header")
+
+func android_compact_header_checks() -> void:
+	var presentation := root.get_node("Presentation")
+	for dimensions: Vector2i in [Vector2i(1080, 2208), Vector2i(720, 1440)]:
+		var density := float(dimensions.x) / (390.0 if dimensions.x == 1080 else 320.0)
+		presentation._test_display_density = density
+		DisplayServer.window_set_size(dimensions)
+		var reference_height := 56.0 * dimensions.x / 414.0
+		for student in [false, true]:
+			app.show_login(student)
+			await settle()
+			app.fields.password.grab_focus()
+			keyboard._set_test_height(roundi(250 * density))
+			await settle()
+			var entry = app.get_node("EntryFrame")
+			var title: String = entry.compact_header._title.text
+			check_phone_header(entry.compact_header, title, not student, reference_height)
+			if dimensions.x == 1080:
+				capture("android-student-sign-in" if student else "android-teacher-sign-in")
+			keyboard._set_test_height(0)
+			await settle()
+			check(entry.illustrated_header.visible and not entry.compact_header.visible, title + " restores its regular header")
+		app.hide()
+		workspace = load("res://tests/teacher_home_workspace.gd").new()
+		root.add_child(workspace)
+		workspace.loading = false
+		workspace.data = {}
+		workspace.teacher = false
+		workspace.selected_class = {"id":"header-class","name":"Fictional class","active":true}
+		workspace.lesson = {"id":"header-lesson","content":{"title":"Linawin ang Patalastas"}}
+		workspace.activity_ui.activity = {"id":"header-game","mode":"multiple_choice","title":"Linawin ang Patalastas","instructions":"Pumili ng sagot.","items":[]}
+		workspace.route = "activity_ready"
+		workspace.render()
+		workspace.shell.proportional_student = true
+		workspace._layout()
+		await settle()
+		check_phone_header(workspace.shell.compact_header, "Pili-salita", false, reference_height)
+		capture("android-pili-salita-%d" % dimensions.x)
+		workspace.activity_ui.record = {"pending_sync":true,"answers":[]}
+		workspace.route = "activity_result"
+		workspace.render()
+		await settle()
+		var gameplay_height := 12.0 * dimensions.x / 414.0 + maxf(44.0 * dimensions.x / 414.0, 48 * density)
+		check_phone_header(workspace.shell.compact_header, "Resulta", false, gameplay_height)
+		workspace.free()
+
+		workspace = load("res://tests/teacher_home_workspace.gd").new()
+		root.add_child(workspace)
+		workspace.loading = false
+		workspace.teacher = true
+		workspace.selected_class = {"id":"header-class","name":"Fictional class","active":true}
+		workspace.route = "class_create"
+		workspace.render()
+		await settle()
+		workspace.edit_fields.class_name.grab_focus()
+		keyboard._set_test_height(roundi(250 * density))
+		await settle()
+		var teacher_header: Control = workspace.shell.compact_header
+		check_phone_header(teacher_header, teacher_header._title.text, true, reference_height)
+		keyboard._set_test_height(0)
+		await settle()
+		check(workspace.shell.desk_heading.visible and not teacher_header.visible, "teacher class form restores its regular header")
+		workspace.free()
+		app.show()
+	presentation._test_display_density = 0.0
+
 func run() -> void:
 	keyboard = root.get_node("KeyboardLayout")
 	root.get_node("Motion").set_reduced(true, false)
@@ -253,6 +400,9 @@ func run() -> void:
 	await workspace_checks()
 	app.show()
 	await modal_checks()
+	keyboard._set_test_height(0)
+	await welcome_return_checks()
+	await android_compact_header_checks()
 	keyboard._set_test_height(-1)
 	var result := JSON.stringify({"checks": checks, "failures": failures})
 	FileAccess.open(output.path_join("report.json"), FileAccess.WRITE).store_string(result)

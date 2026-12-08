@@ -6,14 +6,21 @@ import JSZip from 'jszip';
 const path = process.argv.find(arg => arg.startsWith('--apk='))?.slice(6) ?? 'build/Laro-Wika-Accounts-Debug.apk';
 const evidence = process.argv.find(arg => arg.startsWith('--evidence='))?.slice('--evidence='.length) ?? 'native-completion';
 assert.match(evidence, /^[a-z0-9-]+$/);
-const preset = await readFile('apps/student-godot/export_presets.cfg', 'utf8');
+const presetName = process.argv.find(arg => arg.startsWith('--preset='))?.slice(9) ?? 'Android Debug';
+const presets = await readFile('apps/student-godot/export_presets.cfg', 'utf8');
+const preset = presets.split(/^\[preset\.\d+\]\s*$/m)
+  .find(section => section.split(/\r?\n/).includes(`name="${presetName}"`));
+assert.ok(preset, `Unknown export preset: ${presetName}`);
 const versionCode = Number(preset.match(/^version\/code=(\d+)$/m)![1]);
 const versionName = preset.match(/^version\/name="([^"]+)"$/m)![1];
+const packageId = preset.match(/^package\/unique_name="(com\.larowika\.successor\.(?:dev|beta))"$/m)?.[1];
+assert.ok(packageId, 'Expected a Laro’t Wika dev or beta export preset');
 const bytes = await readFile(path);
 const zip = await JSZip.loadAsync(bytes);
 const entries = Object.keys(zip.files);
 const forbidden = entries.filter(name => /(?:^|\/)(?:tests|\.local|node_modules)\/|(?:^|\/)\.env(?:\.|$)|fixture/i.test(name));
 assert.deepEqual(forbidden, [], 'Private/test entries must be absent');
+assert.ok(!zip.file('assets/content/filipino6.json'), 'Starter templates must be absent');
 assert.ok(zip.file('assets/scripts/NativeAccounts.gdc'), 'Native account screens must be compiled');
 assert.ok(zip.file('assets/scripts/ActivityEditor.gdc'), 'Game editor must be compiled');
 assert.ok(zip.file('assets/scripts/TeacherWorkspace.gdc'), 'Teacher workspace must be compiled');
@@ -54,13 +61,13 @@ if (versionCode >= 9) for (const method of ['saveLearning', 'loadLearning', 'cle
 const signature = await readFile(`output/${evidence}-signature.txt`, 'utf8');
 assert.match(signature, /Verified using v2 scheme.*true/);
 const metadata = await readFile(`output/${evidence}-package.txt`, 'utf8');
-assert.match(metadata, /name='com\.larowika\.successor\.dev'/);
+assert.ok(metadata.includes(`package: name='${packageId}'`), 'APK package identity differs from the preset');
 assert.match(metadata, /uses-permission: name='android\.permission\.RECORD_AUDIO'/);
 assert.ok(metadata.includes(`versionCode='${versionCode}'`));
 assert.ok(metadata.includes(`versionName='${versionName}'`));
 const report = {
   artifact: path, sha256: createHash('sha256').update(bytes).digest('hex').toUpperCase(),
-  package: 'com.larowika.successor.dev', version: versionName, version_code: versionCode,
+  package: packageId, version: versionName, version_code: versionCode,
   signature_v2: true, configured_project: 'wsyzvaukhyclkjtyjezr',
   native_teacher_workspace: true, native_account_screens: true, activity_editor: true, secure_session_plugin: true, local_whisper: true,
   excluded_private_and_test_entries: true, physical_android: false,

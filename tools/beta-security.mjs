@@ -48,12 +48,8 @@ async function inspectFiles(zip, isPortal) {
     const name = entry.name;
     requireCheck(entry.unsafeOriginalName === name && !/[\\:]/.test(name), 'Unexpected archive path.');
     requireCheck(!/(^|\/)(\.env($|\.)|\.local\/|\.git\/|tests\/|fixtures?\/)|\.(pem|key|jks|keystore|p12|sql|sqlite|db|xlsx|map)$/i.test(name), 'Private or development file in package.');
-    if (/\.(csv|docx)$/i.test(name)) {
-      const expected = { 'templates/student-roster.csv':'8296a3c2cb4602d5455845f5680013f3532b2135391056f53e23772f9a2488e8',
-        'templates/student-roster.docx':'f3f25494628923944f30e6ea7b1489cc29ee8bfd044f6dca8b5ed969ddbb7028' };
-      requireCheck(isPortal && expected[name] === sha(await entry.async('nodebuffer')), 'Unapproved roster or modified fictional template.');
-    }
-    if (isPortal) requireCheck(/^(index\.html|\.htaccess|assets\/[\w.-]+\.(js|css)|brand\/(courtyard\.webp|logo\.png|Fredoka\.ttf|Fredoka-OFL\.txt)|templates\/student-roster\.(csv|docx))$/.test(name), 'Unexpected file in portal ZIP.');
+    requireCheck(!/\.(csv|docx)$/i.test(name), 'Unexpected standalone roster file.');
+    if (isPortal) requireCheck(/^(index\.html|\.htaccess|assets\/[\w.-]+\.(js|css)|brand\/(classroom\.webp|courtyard\.webp|logo\.png|Fredoka\.ttf|Fredoka-OFL\.txt))$/.test(name), 'Unexpected file in portal ZIP.');
     const data = (await entry.async('nodebuffer')).toString('latin1');
     // The Godot binaries contain standalone, null-terminated PEM parser markers.
     const privateKeyHeader = !isPortal && /^lib\/(arm64-v8a|x86_64)\/libgodot_android\.so$/.test(name)
@@ -84,7 +80,7 @@ if (!portalOnly) await check('androidRelease', async () => {
   const evidence = 'beta-' + run;
   writeFileSync('output/'+evidence+'-package.txt',metadata);
   writeFileSync('output/'+evidence+'-signature.txt',signature);
-  runTool(process.execPath,['--import','tsx','tools/inspect-native-apk.ts','--apk='+apk,'--evidence='+evidence]);
+  runTool(process.execPath,['--import','tsx','tools/inspect-native-apk.ts','--preset=Android Beta','--apk='+apk,'--evidence='+evidence]);
   const zip = await JSZip.loadAsync(readFileSync(apk));
   verifyKey();
   requireCheck((await zip.file('assets/config/public.cfg').async('string')).trim() === cfg.trim(), 'APK configuration differs from project.');
@@ -101,6 +97,14 @@ if (!androidOnly) {
     const entry = html.match(/<script[^>]*\bsrc="\/(assets\/[^"]+\.js)"/)?.[1];
     requireCheck(entry, 'Portal entry module missing.');
     const js = await portalZip.file(entry).async('string');
+    const approvedTemplates = {
+      'student-roster.csv': '8296a3c2cb4602d5455845f5680013f3532b2135391056f53e23772f9a2488e8',
+      'student-roster.docx': 'f3f25494628923944f30e6ea7b1489cc29ee8bfd044f6dca8b5ed969ddbb7028',
+    };
+    for (const [name, hash] of Object.entries(approvedTemplates)) {
+      const template = readFileSync(join('apps/teacher-web/templates', name));
+      requireCheck(sha(template) === hash && js.includes(template.toString('base64')), 'Approved template is missing from the portal bundle: ' + name);
+    }
     requireCheck(js.includes(backend) && js.includes(key) && !js.includes('http://127.0.0.1:4181'), 'Portal backend or fixture configuration is incorrect.');
     requireCheck((await portalZip.file('.htaccess').async('string')).trim() === readFileSync('apps/teacher-web/public/.htaccess','utf8').trim(), 'Portal header configuration differs.');
   });

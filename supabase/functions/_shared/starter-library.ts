@@ -8,6 +8,6 @@ export const STARTER_LESSONS: StarterLesson[] = catalog.map(({ id, content }) =>
   competency: content.description, curriculum_source: 'Filipino 6 Q4 LAS 1 at LAS 2',
   curriculum_alignment: null, reviewer: null, reviewed_at: null,
   license: 'Original lesson scenarios and games adapted from the supplied learning objectives.',
-  content: validateLesson(content, true),
+  content: validateLesson(content, true, true),
 }));
 export function approvedStarters() { return STARTER_LESSONS.filter(x=>x.status==='approved' && x.reviewer?.trim() && x.reviewed_at && x.curriculum_alignment?.edition.trim() && x.curriculum_alignment.page.trim() && x.curriculum_alignment.competency.trim() && x.curriculum_alignment.quarter_verified); }

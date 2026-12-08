@@ -16,11 +16,13 @@ $artifact = Join-Path $repoRoot 'build\Laro-Wika-Accounts-Debug.apk'
 if ($AllowUnconfigured) { $artifact = Join-Path $repoRoot 'build\Laro-Wika-Pilot-Unconfigured-Debug.apk' }
 New-Item -ItemType Directory -Force -Path (Split-Path $artifact -Parent) | Out-Null
 $mode = '--export-debug'
+$preset = 'Android Debug'
 if ($Beta) {
   $artifact = Join-Path $repoRoot 'build\Laro-Wika-Beta.apk'
   $mode = '--export-release'
+  $preset = 'Android Beta'
 }
-& $godot --headless --path $project $mode 'Android Debug' $artifact
+& $godot --headless --path $project $mode $preset $artifact
 if ($LASTEXITCODE -ne 0) { throw 'Android export failed. Read the engine diagnostics and account setup guide.' }
 if ($Beta) {
   Push-Location $repoRoot

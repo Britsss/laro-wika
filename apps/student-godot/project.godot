@@ -10,7 +10,7 @@ config_version=5
 
 [application]
 
-config/name="Laro’t Wika"
+config/name="Laro't Wika"
 run/main_scene="res://scenes/Main.tscn"
 config/quit_on_go_back=false
 config/features=PackedStringArray("4.7", "GL Compatibility")
@@ -18,6 +18,11 @@ boot_splash/bg_color=Color(1, 0.972549, 0.905882, 1)
 boot_splash/stretch_mode=0
 boot_splash/image="res://assets/boot-logo.png"
 config/icon="res://assets/app-icon.png"
+
+[audio]
+
+driver/enable_input.windows=true
+driver/enable_input.android=false
 
 [autoload]
 
@@ -29,11 +34,6 @@ Backend="*res://scripts/Backend.gd"
 Notifications="*res://scripts/Notifications.gd"
 LocalSpeech="*res://scripts/LocalSpeech.gd"
 Narration="*res://scripts/Narration.gd"
-
-[audio]
-
-driver/enable_input.windows=true
-driver/enable_input.android=true
 
 [display]
 

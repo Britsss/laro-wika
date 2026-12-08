@@ -203,9 +203,9 @@ func compact_header(illustrated: Control, compact: Control, title: String, back:
 	compact.update(title, back, caption, teacher)
 	return compact
 
-func set_compact(illustrated: Control, compact: Control) -> void:
+func set_compact(illustrated: Control, compact: Control, force_compact := false) -> void:
 	if is_instance_valid(compact):
-		illustrated.visible = height == 0
-		compact.visible = height > 0
+		compact.visible = force_compact or height > 0
+		illustrated.visible = not compact.visible
 		if compact.visible:
 			compact.refresh_style()

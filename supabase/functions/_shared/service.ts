@@ -14,15 +14,26 @@ export interface AuthProvider {
   create(email: string, password: string, metadata: RecordData): Promise<string>;
   setPassword(userId: string, password: string, metadata: RecordData): Promise<void>;
   signOut(token: string): Promise<void>;
+  passwordCompromised(password: string): Promise<boolean>;
 }
 export type Services = { store: Store; auth: AuthProvider; secret: string };
 const denied = () => new AppError(403, 'not_allowed', 'This account cannot access that request.');
+const avatarIds = new Set(['christian', 'irah', 'jeremia', 'lein', 'mariella', 'addie']);
 const invalidLogin = () => new AppError(401, 'invalid_credentials', 'Hindi tugma ang username at password, o hindi aktibo ang account.');
+async function requireTeacherSession(s: Services, user: RecordData) {
+  if (!Array.isArray(user.amr) || !user.amr.some(entry => entry?.method === 'password')
+      || typeof user.session_id !== 'string'
+      || !await s.store.rpc('lw_teacher_session_exists', { p_user: user.id, p_session: user.session_id }))
+    throw new AppError(401, 'session_invalid', 'Pumasok muli gamit ang password ng guro.');
+}
 export async function actor(services: Services, token: string) {
   const user = await services.auth.user(token);
   if (!user) throw new AppError(401, 'session_expired', 'Your session expired. Please sign in again.');
   const teacher = await services.store.one('lw_teachers', { id: user.id, active: true });
-  if (teacher) return { role: 'teacher', user, profile: teacher };
+  if (teacher) {
+    await requireTeacherSession(services, user);
+    return { role: 'teacher', user, profile: teacher };
+  }
   const student = await services.store.one('lw_students', { auth_user_id: user.id, status: 'active' });
   if (!student) throw denied();
   const binding = typeof user.session_id === 'string' ? await services.store.one('lw_student_sessions', { session_id: user.session_id, student_id: student.id }) : null;
@@ -38,7 +49,7 @@ async function ownClass(s: Services, teacher: string, classId: string) {
 }
 function studentView(row: RecordData) {
   return { id: row.id, class_id: row.class_id, username: row.username, first_name: row.first_name,
-    last_name: row.last_name, display_name: row.display_name ?? `${row.first_name} ${row.last_name}`,
+    last_name: row.last_name, display_name: `${row.first_name} ${row.last_name}`,
     status: row.status, must_change_password: row.must_change_password, enrollment_confirmed: row.enrollment_confirmed };
 }
 async function setPasswordConfirmed(s: Services, accountId: string, authId: string, password: string, version: number) {
@@ -66,6 +77,7 @@ export async function accountAction(s: Services, token: string, body: RecordData
     if (!user) throw new AppError(401, 'session_expired', 'Please sign in again.');
     if (!user.email_confirmed_at || !user.email || user.email.endsWith('.invalid') || user.app_metadata?.lw_role === 'student'
       || await s.store.one('lw_students', { auth_user_id: user.id })) throw denied();
+    await requireTeacherSession(s, user);
     const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
     if (!name || name.length > 120 || /[\x00-\x1f]/.test(name)) throw new AppError(400, 'name', 'Enter your name (1–120 characters).');
     await s.store.rpc('lw_onboard_teacher', { p_id: user.id, p_name: name });
@@ -74,17 +86,26 @@ export async function accountAction(s: Services, token: string, body: RecordData
   if (body.action === 'me') {
     if (who.role === 'teacher') return { role: 'teacher', profile: { id: who.profile.id, display_name: who.profile.display_name, email: who.user.email } };
     const classroom = await s.store.one('lw_classes', { id: who.profile.class_id });
-    return { role: 'student', profile: studentView(who.profile), enrollment_confirmed: who.profile.enrollment_confirmed,
+    return { role: 'student', profile: { ...studentView(who.profile), nickname: who.profile.nickname ?? '', avatar_id: who.profile.avatar_id ?? 'mariella' }, enrollment_confirmed: who.profile.enrollment_confirmed,
       class: who.profile.enrollment_confirmed ? { id: classroom!.id, name: classroom!.name, active: classroom!.active, code: classroom!.code } : null };
   }
   if (body.action === 'onboard_teacher' && who.role === 'teacher') return { role: 'teacher', profile: who.profile };
-  if (body.action === 'update_student_profile') {
+  if (body.action === 'update_student_profile')
+    throw new AppError(400, 'display_name', 'I-update ang app para makapagtakda ng palayaw.');
+  if (body.action === 'update_student_nickname') {
     if (who.role !== 'student' || who.profile.must_change_password || !who.profile.enrollment_confirmed) throw denied();
-    const name = typeof body.display_name === 'string' ? body.display_name.trim() : '';
-    if (!name || name.length > 120 || /[\x00-\x1f\x7f]/.test(name))
-      throw new AppError(400, 'display_name', 'Gumamit ng pangalang may 1–120 character.');
+    const nickname = typeof body.nickname === 'string' ? body.nickname.trim() : null;
+    if (nickname === null || [...nickname].length > 120 || /[\x00-\x1f\x7f]/.test(nickname))
+      throw new AppError(400, 'nickname', 'Hanggang 120 karakter ang palayaw. Gumamit ng iisang linya.');
     return await s.store.rpc('lw_update_student_profile', { p_actor: who.user.id, p_version: who.profile.password_version,
-      p_body: { action: body.action, display_name: name, operation_id: requireUuid(body.operation_id) } });
+      p_body: { action: body.action, nickname, operation_id: requireUuid(body.operation_id) } });
+  }
+  if (body.action === 'update_student_avatar') {
+    if (who.role !== 'student' || who.profile.must_change_password || !who.profile.enrollment_confirmed) throw denied();
+    if (typeof body.avatar_id !== 'string' || !avatarIds.has(body.avatar_id))
+      throw new AppError(400, 'avatar_id', 'Pumili ng avatar mula sa listahan.');
+    return await s.store.rpc('lw_update_student_profile', { p_actor: who.user.id, p_version: who.profile.password_version,
+      p_body: { action: body.action, avatar_id: body.avatar_id, operation_id: requireUuid(body.operation_id) } });
   }
   if (who.role === 'student' && ['lookup_class', 'join_class'].includes(body.action)) {
     if (who.profile.must_change_password) throw denied();
@@ -198,14 +219,13 @@ export async function accountAction(s: Services, token: string, body: RecordData
   throw new AppError(400, 'unknown_action', 'Unknown account request.');
 }
 
-export async function studentAction(s: Services, token: string, body: RecordData, clientIp: string): Promise<RecordData> {
+export async function studentAction(s: Services, token: string, body: RecordData, clientIp?: string): Promise<RecordData> {
   if (body.action === 'login') {
     const username = typeof body.username === 'string' ? normalizeUsername(body.username) : '';
     const password = typeof body.password === 'string' ? body.password : '';
-    const ipHash = await digest(s.secret + ':' + clientIp);
-    const pair = await digest(s.secret + ':username:' + username);
-    const ipAllowed = await s.store.rpc('lw_rate_limit', { p_key: `ip:${ipHash}`, p_limit: 60 });
-    const userAllowed = await s.store.rpc('lw_rate_limit', { p_key: `login:${pair}`, p_limit: 8 });
+    const usernameHash = await digest(s.secret + ':username:' + username);
+    const ipAllowed = !clientIp || await s.store.rpc('lw_rate_limit', { p_key: 'ip:' + await digest(s.secret + ':' + clientIp), p_limit: 60 });
+    const userAllowed = ipAllowed && await s.store.rpc('lw_rate_limit', { p_key: `login:${usernameHash}`, p_limit: 8 });
     if (!ipAllowed || !userAllowed) throw new AppError(429, 'rate_limited', 'Maraming pagtatangka. Maghintay ng 15 minuto bago subukan muli.');
     if (username.length > 32 || password.length > 128 || !password) throw invalidLogin();
     const account = await s.store.one('lw_students', { username_key: username, status: 'active' });
@@ -232,6 +252,8 @@ export async function studentAction(s: Services, token: string, body: RecordData
   const email = studentEmail(who.profile.id);
   const verified = await s.auth.signIn(email, typeof body.current_password === 'string' ? body.current_password : '');
   if (!verified) throw new AppError(401, 'current_password', 'Hindi tama ang kasalukuyang password.');
+  if (await s.auth.passwordCompromised(body.new_password))
+    throw new AppError(400, 'weak_password', 'Pumili ng ibang password. Lumitaw na ito sa talaan ng mga nakompromisong password.');
   const version = await s.store.rpc('lw_reserve_password', { p_id: who.profile.id, p_version: who.profile.password_version });
   await setPasswordConfirmed(s, who.profile.id, who.user.id, body.new_password, version);
   await s.store.update('lw_students', { id: who.profile.id, password_version: version }, { status: 'active', must_change_password: false });

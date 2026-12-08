@@ -153,23 +153,17 @@ func run() -> void:
 			ws.render()
 			await capture("play-%s-%sx%s" % [a.mode, size.x, size.y])
 			check(ws.body.get_combined_minimum_size().x <= ws.shell.scroll.size.x, "play board fits " + a.mode + str(size))
-			var nav: Rect2 = ws.shell.tabs.get_global_rect()
-			check(root.get_visible_rect().encloses(nav), "game keeps StudentSpace tabs on screen " + a.mode + str(size))
+			var header: Control = ws.shell.compact_header
+			check(not ws.shell.tabs.is_visible_in_tree() and header.is_visible_in_tree() and root.get_visible_rect().grow(1).encloses(header.get_global_rect()), "game shows the compact navigation header " + a.mode + str(size))
 		ws.large_text = false
 		DisplayServer.window_set_size(Vector2i(390,844))
 		ws.render()
 		await settle()
 		match a.mode:
 			"flashcard":
-				var motion := root.get_node("Motion")
-				var original: bool = motion.reduced()
-				motion.set_reduced(true, false)
-				press("Buksan ang kahulugan")
-				check(ws.activity_ui.reveal, "flashcard reveals before rating")
-				await capture("flashcard-revealed")
-				check(board_control("review").is_visible_in_tree(), "revealed card can be marked for review with reduced motion")
-				motion.set_reduced(original, false)
-				ws.activity_ui.response = "review"
+				check(ws.activity_ui.record.kind == "assessment" and not ws.activity_ui.reveal, "Balik-salita starts with a scored choice")
+				press(str(item.choices[int(item.solution)]))
+				check(ws.activity_ui.response == item.solution, "Balik-salita selects the meaning")
 			"typed_answer":
 				var session: Node = ws.read_aloud
 				session.adapter.queue_free()
@@ -182,49 +176,19 @@ func run() -> void:
 				ws.render()
 				var input: LineEdit = ws.edit_fields.written_response
 				root.get_node("Notifications").reset()
-				press("Sabihin ang sagot")
+				press("Pindutin para magsalita")
 				check(speech.started == -1, "dictation waits for disclosure")
 				ws.confirm.confirmed.emit()
 				ws.confirm.hide()
 				check(session.state == "permission" and speech.started >= 0, "accepted disclosure starts dictation")
-				var old_id: int = speech.started
-				input.text = "burador"
-				input.text_changed.emit(input.text)
-				speech.final_transcript.emit(old_id, "lumang sagot")
-				check(speech.cancelled == old_id and input.text == "burador", "typing cancels dictation and ignores stale results")
 				for code in ["silence", "permission"]:
-					press("Sabihin ang sagot")
 					speech.error.emit(speech.started, code)
-					check(input.text == "burador" and ws.activity_ui.record.answers.is_empty(), "dictation error preserves draft: " + code)
-					root.get_node("Notifications").reset()
-				press("Sabihin ang sagot")
-				press("Kanselahin")
-				speech.final_transcript.emit(speech.started, "kinansela")
-				check(input.text == "burador", "cancel preserves draft")
-				press("Sabihin ang sagot")
-				old_id = speech.started
-				ws.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
+					check(ws.activity_ui.record.answers.is_empty(), "recognition error leaves the item unanswered: " + code)
+					press("Pindutin para magsalita")
+				var old_id: int = speech.started
+				press("Hindi muna pwedeng magsalita")
 				speech.final_transcript.emit(old_id, "lumang sagot")
-				check(input.text == "burador" and speech.cancellations.has(old_id), "backgrounding cancels dictation")
-				await settle()
-				await ws.activity_ui.control("resume_activity")
-				await settle()
-				input = ws.edit_fields.written_response
-				press("Sabihin ang sagot")
-				old_id = speech.started
-				ws.route = "activity_ready"
-				ws.render()
-				ws.route = "activity_play"
-				ws.render()
-				input = ws.edit_fields.written_response
-				speech.final_transcript.emit(old_id, "lumang sagot")
-				check(input.text == "burador" and speech.cancellations.has(old_id), "returning to activity ignores a previous capture")
-				press("Sabihin ang sagot")
-				speech.state_changed.emit(speech.started, "listening")
-				press("Itigil")
-				speech.final_transcript.emit(speech.started, "maling hinuha")
-				check(input.text == "maling hinuha" and ws.activity_ui.response == input.text, "dictation fills editable answer")
-				check(ws.activity_ui.record.answers.is_empty(), "dictation waits for explicit submission")
+				check(speech.cancelled == old_id and input.is_visible_in_tree() and input.text.is_empty(), "typing fallback cancels capture and ignores stale results")
 				input.text = " HINUHA "
 				input.text_changed.emit(input.text)
 				check(ws.activity_ui.response == input.text, "written input updates response")
@@ -253,23 +217,24 @@ func run() -> void:
 				await capture("arranged-" + a.mode)
 				check(ws.shell.scroll.get_global_rect().encloses(board_control("submit").get_global_rect()), "board reveals the focused submit control")
 			"typing":
-				var first: String = item.solution[0]
+				var order: Array = item.solution[0]
+				var first: String = order[0]
 				tap_board("word:" + first)
 				tap_board("placed:" + first)
 				check(ws.activity_ui.tiles.is_empty() and board_control("submit").disabled, "placed tile can return to the word bank")
 				tap_board("word:" + first)
 				tap_board("reset")
 				check(ws.activity_ui.response == null and not ws.dirty, "reset removes the sentence draft")
-				for token_id in item.solution:
+				for token_id in order:
 					tap_board("word:" + str(token_id))
-				check(ws.activity_ui.response == item.solution and not board_control("submit").disabled, "sentence tiles preserve order by ID")
-				var second: String = item.solution[1]
+				check(ws.activity_ui.response == order and not board_control("submit").disabled, "sentence tiles preserve order by ID")
+				var second: String = order[1]
 				await drop_on("placed:" + second, "placed:" + first)
 				check(ws.activity_ui.tiles.slice(0, 2) == [second, first], "drop inserts before a placed word")
 				await drop_on("placed:" + first, "placed:" + second)
-				check(ws.activity_ui.response == item.solution, "reordering restores the original IDs")
+				check(ws.activity_ui.response == order, "reordering restores the original IDs")
 				await drop_on("placed:" + first, "placed:" + first)
-				check(ws.activity_ui.response == item.solution, "dropping on the same tile preserves order")
+				check(ws.activity_ui.response == order, "dropping on the same tile preserves order")
 				await capture("arranged-typing")
 				check(ws.shell.scroll.get_global_rect().encloses(board_control("submit").get_global_rect()), "sentence board reveals the focused submit control")
 			_:
@@ -292,7 +257,7 @@ func run() -> void:
 					check(is_instance_valid(ws.activity_ui.timer_bar) and ws.activity_ui.timer_bar.value > 0, "resume restores countdown")
 		await ws.activity_ui.submit()
 		if a.mode == "typed_answer":
-			check(ws.activity_ui.record.score == 1, "edited dictation uses normal accepted-answer grading")
+			check(ws.activity_ui.record.score == 1, "typing fallback uses normal accepted-answer grading")
 		check(ws.activity_ui.record.complete,"completes "+a.mode)
 		check(ws.pending.is_empty(),"receipt confirmed "+a.mode)
 		check(not ws.dirty,"confirmed submission clears unsaved warning "+a.mode)
@@ -301,10 +266,7 @@ func run() -> void:
 		await settle()
 		await dismiss_badge()
 		await capture("result-"+a.mode)
-		if a.mode in ["flashcard","typing"]:
-			check(ws.activity_ui.record.score == null,"practice is ungraded "+a.mode)
-		else:
-			check(ws.activity_ui.record.kind == "assessment","first assessment retained "+a.mode)
+		check(ws.activity_ui.record.kind == "assessment" and ws.activity_ui.record.score != null, "first assessment retained "+a.mode)
 		for size in [Vector2i(320,500),Vector2i(480,854),Vector2i(720,1280),Vector2i(1200,800)]:
 			DisplayServer.window_set_size(size)
 			ws.render()
@@ -314,6 +276,19 @@ func run() -> void:
 		if a.mode == "time_attack":
 			await ws.activity_ui.start(true)
 			check(ws.activity_ui.record.kind == "practice" and ws.activity_ui.timer_bar == null, "untimed replay omits countdown")
+		if a.mode == "flashcard":
+			await ws.activity_ui.start(true)
+			var motion := root.get_node("Motion")
+			var original: bool = motion.reduced()
+			motion.set_reduced(true, false)
+			press("Buksan ang kahulugan")
+			check(ws.activity_ui.reveal, "flashcard practice reveals before rating")
+			await capture("flashcard-revealed")
+			check(board_control("review").is_visible_in_tree(), "revealed practice card can be marked for review")
+			motion.set_reduced(original, false)
+			ws.activity_ui.response = "review"
+			await ws.activity_ui.submit()
+			check(ws.activity_ui.record.kind == "practice" and ws.activity_ui.record.score == null, "Balik-salita replay has no grade")
 	await ws.refresh()
 	var legacy: Dictionary = ws.data.lessons.filter(func(x): return x.id == "55555555-5555-4555-8555-555555555555")[0]
 	await ws.write({"action":"reading","lesson_id":legacy.id,"page":1,"complete":true})
@@ -347,25 +322,26 @@ func run() -> void:
 	ws.render()
 	await capture("teacher-report")
 	var row: Dictionary = ws.report.students.filter(func(x): return x.username == username)[0]
-	check(row.activity_attempts.filter(func(attempt): return attempt.complete).size() == 8, "teacher sees all eight confirmed activities")
-	var detail_buttons: Array = ws.target_buttons.filter(func(b): return b.text == "Tingnan ang tala")
-	var student_index: int = ws.report.students.find(row)
-	check(student_index >= 0 and student_index < detail_buttons.size(), "teacher report exposes student detail action")
-	if student_index >= 0 and student_index < detail_buttons.size():
-		detail_buttons[student_index].pressed.emit()
+	check(row.activity_attempts.filter(func(attempt): return attempt.complete and attempt.kind == "assessment").size() == 8, "teacher sees all eight first assessments")
+	check(row.activity_attempts.any(func(attempt): return attempt.complete and attempt.kind == "practice" and attempt.mode == "flashcard"), "teacher sees Balik-salita practice separately")
+	var row_name: String = ws._report_student_name(row)
+	var detail_button: Button
+	for target in ws.target_buttons:
+		if target.is_visible_in_tree() and target.accessibility_name.begins_with(row_name + ". "):
+			detail_button = target
+			break
+	check(is_instance_valid(detail_button), "teacher report exposes student detail action")
+	if is_instance_valid(detail_button):
+		detail_button.pressed.emit()
 		await capture("teacher-report-detail")
 		check(ws.route == "report_detail", "student detail action opens the native report")
 		var labels: Array = ws.body.find_children("*", "Label", true, false)
 		check(labels.any(func(l): return l.text.contains(username)), "rendered report identifies the fictional student")
-		var back_buttons: Array = ws.target_buttons.filter(func(b): return b.text == "Bumalik sa ulat")
-		check(not back_buttons.is_empty(), "student report exposes a return action")
-		if not back_buttons.is_empty():
-			ws.shell.scroll.ensure_control_visible(back_buttons[0])
+		var back := ws.find_child("TeacherDeskBack", true, false) as Button
+		check(is_instance_valid(back) and back.is_visible_in_tree(), "student report exposes a return action")
+		if is_instance_valid(back):
 			await capture("teacher-report-detail-scrolled")
-			check(root.get_visible_rect().encloses(back_buttons[0].get_global_rect()), "report return action is reachable after scrolling")
-	ws.route = "starter_library"
-	ws.render()
-	await capture("lesson-presets")
+			check(root.get_visible_rect().encloses(back.get_global_rect()), "report return action fits in the viewport")
 	var report := {"checks":checks,"failures":failures,"source_fixture_only":true,"hosted":false,"physical_device":false}
 	FileAccess.open(output.path_join("report.json"),FileAccess.WRITE).store_string(JSON.stringify(report,"  "))
 	print(JSON.stringify(report))

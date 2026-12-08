@@ -151,7 +151,7 @@ try {
   for(const a of eightContent.activities){
     const started=await learning(student.access_token,{action:'start_activity',lesson_id:eightId,activity_id:a.id,operation_id:crypto.randomUUID(),practice:false});
     const item=a.items[0];
-    const response=a.mode==='flashcard'?'review':a.mode==='typed_answer'?' HINUHA ':item.solution;
+    const response=a.mode==='typing'?item.solution[0]:a.mode==='typed_answer'?' HINUHA ':item.solution;
     const submit={action:'submit_activity',lesson_id:eightId,activity_id:a.id,attempt_id:started.activity_attempt.id,index:0,response,operation_id:crypto.randomUUID()};
     const [first,retry]=await Promise.all([learning(student.access_token,submit),learning(student.access_token,submit)]);
     check(JSON.stringify(first)===JSON.stringify(retry)&&first.activity_attempt.complete,'hosted '+a.mode+' completion and duplicate receipt');

@@ -32,20 +32,24 @@ const routes = {
   'student-session': handler(fixture.services, 'student-session', ['http://127.0.0.1:4180', 'http://localhost:4180']),
 };
 const server = createServer(async (request, response) => {
+  const origin = request.headers.origin;
+  const authRoute = request.url?.startsWith('/auth/v1/');
+  if (authRoute && origin && ['http://127.0.0.1:4180', 'http://localhost:4180'].includes(origin)) {
+    response.setHeader('Access-Control-Allow-Origin', origin);
+  }
   try {
     const buffers: Buffer[] = []; let size = 0;
     for await (const chunk of request) { size += chunk.length; if (size > 65536) { response.writeHead(413).end(); return; } buffers.push(chunk); }
     const body = Buffer.concat(buffers);
-    if (request.method === 'OPTIONS' && request.url?.startsWith('/auth/')) {
-      response.writeHead(204, { 'Access-Control-Allow-Origin': 'http://127.0.0.1:4180', 'Access-Control-Allow-Headers': 'content-type', 'Access-Control-Allow-Methods': 'POST,OPTIONS' }).end(); return;
+    if (request.method === 'OPTIONS' && authRoute) {
+      response.writeHead(204, { 'Access-Control-Allow-Headers': 'content-type, apikey, authorization, x-client-info, x-supabase-api-version', 'Access-Control-Allow-Methods': 'POST,OPTIONS' }).end(); return;
     }
     if (request.url?.startsWith('/auth/v1/token')) {
       const input = JSON.parse(body.toString());
       const session = request.url.includes('grant_type=refresh_token')
         ? await fixture.authRequest('token?grant_type=refresh_token', input)
         : await fixture.services.auth.signIn(input.email, input.password);
-      const origin = request.headers.origin;
-      response.writeHead(session ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...(origin && ['http://127.0.0.1:4180', 'http://localhost:4180'].includes(origin) ? { 'Access-Control-Allow-Origin': origin } : {}) });
+      response.writeHead(session ? 200 : 400, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
       response.end(JSON.stringify(session ?? { error: 'invalid_credentials' })); return;
     }
     if (request.url?.startsWith('/auth/v1/')) {

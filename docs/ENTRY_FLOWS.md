@@ -1,5 +1,23 @@
 # Native entry designs and account flows
 
+## Account-entry security
+
+Teacher signup gives the same inbox guidance for fresh and registered addresses. Signup confirmation uses a signup code and then makes one password sign-in attempt. The submitted password stays in memory only while the verification step is active. Recovery codes use a separate verification type and their sessions cannot read teacher data or onboard a teacher. Teacher workspace requests and direct database reads require a verified password sign-in with a live Auth session.
+
+New passwords in Godot and through the student service need at least 8 Unicode code points and can use up to 72 UTF-8 bytes. Include an uppercase letter (A–Z), a lowercase letter (a–z), a digit (0–9), and an ASCII punctuation mark. Spaces, ñ, and emoji may also appear. Local and hosted teacher Auth configuration use the matching Supabase preset. Existing passwords and issued temporary credentials still work at sign-in. Student password screening checks a padded hash prefix against Pwned Passwords before changing the credential. An unavailable screening service leaves the current password in place.
+
+Deploy the teacher-session migration and updated account and learning functions with the updated native client. Older clients may need to return to password sign-in after confirming their email. Use the development Auth inspection before changing settings. On a plan that supports compromised-password checks, apply with `pnpm auth:configure --compromised-passwords` and verify the flag. Record unsupported or unverified provider coverage separately. Keep confirmations enabled with eight-digit codes, a ten-minute expiry and a 60-second resend delay. Verify real delivery, recovery and the behavior of old access and refresh tokens with controlled inboxes.
+
+Student login retains the per-username limit. Enable `LW_TRUST_CLOUDFLARE_CLIENT_IP=true` only after confirming the deployed gateway supplies and controls `CF-Connecting-IP`. The optional IP limit has no trust in caller-supplied forwarding headers.
+
+The entries below document earlier releases and their validation.
+
+## Account-entry scene gallery
+
+On a fresh checkout, open `apps/student-godot` in the Godot editor to import its assets. Run `pnpm gallery:account-entry` from the repository root and open [the generated gallery](../output/scene-gallery/index.html). You can also use the [gallery opener](../tools/scene-gallery/viewer/index.html) to find the generated files. The gallery opens directly from disk and includes a [coverage manifest](../output/scene-gallery/coverage.json). The runner uses bundled Godot 4.7.2 by default. Set `LW_GALLERY_GODOT` to use another compatible executable. Run it in a desktop session so Godot can render the screenshots.
+
+The case catalog in `tools/scene-gallery/account-entry.mjs` records the action sequence, expected native screen, and any extra captures for each entry. Every scene is rendered at 390 × 844, 720 × 1280, and 1200 × 800. The Godot harness renders the original scene against a disposable loopback fixture and checks the saved WebP dimensions before the gallery is updated. Its simulated service responses and keyboard insets are labeled in the gallery. Hosted email delivery and physical keyboard behavior require separate verification.
+
 ## Reject registered-email signup — 12 November 2026
 
 The earlier neutral-message fix did not reject an existing-email signup. The native Auth adapter now maps a raw or wrapped signup user with an explicitly empty `identities` array to `user_already_exists`, and preserves explicit provider errors. Supabase's signup implementation uses that shape for an obfuscated existing user; absent identity information is not treated as proof of registration. No privileged lookup endpoint or secret client key was added.

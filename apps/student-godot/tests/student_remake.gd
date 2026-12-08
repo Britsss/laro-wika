@@ -44,6 +44,19 @@ func geometry(context: String) -> void:
 	check(ws.body.size.x <= 720.1,"content width bounded "+context)
 	check(ws.shell.scroll.get_h_scroll_bar().max_value <= ws.shell.scroll.size.x+1,"horizontal containment "+context)
 	check(pixels(ws.shell.scroll).size.y > 80,"usable content pane "+context)
+	if ws.route in ["overview", "reader", "activity_ready", "activity_play", "activity_result"]:
+		var compact: Control = ws.shell.compact_header
+		var header := pixels(compact)
+		var back: Button = compact.find_children("*", "Button", true, false).front()
+		var back_size := pixels(back).size
+		check(compact.is_visible_in_tree() and back.is_visible_in_tree() and minf(back_size.x, back_size.y) >= 43.9, "compact Back target "+context)
+		check(not ws.shell.tabs.is_visible_in_tree(), "no bottom tabs "+context)
+		check(absf(pixels(ws.shell.scroll).end.y - frame.end.y) < 1.1, "content extends to bottom "+context)
+		ws.shell.scroll.scroll_vertical = 100000
+		await settle()
+		check(pixels(compact) == header, "compact header stays in place "+context)
+		ws.shell.scroll.scroll_vertical = 0
+		return
 	for target in ws.shell.tabs.get_children():
 		check(pixels(target).size.x >= 44 and pixels(target).size.y >= 44,"navigation target "+context)
 		for caption in target.find_children("*","Label",true,false):
@@ -90,12 +103,12 @@ func run() -> void:
 		ws.data.lessons = []
 		ws.render()
 		await geometry("empty-home"+str(dimensions))
-		check(ws.find_child("StudentEmptyState",true,false) != null,"illustrated empty state exists "+str(dimensions))
+		check(text_in(ws,"Dito lilitaw ang araling ibabahagi ng iyong guro."),"empty class guidance exists "+str(dimensions))
 		check(ws.find_child("HomeMission",true,false) == null,"empty state has no fictional next lesson")
 		ws.shell.scroll.scroll_vertical = 100000
 		await settle()
 		var retry: Button = ws.find_child("EmptyHomeRetry",true,false)
-		check(pixels(retry).end.y <= pixels(ws.shell.scroll).end.y+1,"empty retry reachable "+str(dimensions))
+		check(is_instance_valid(retry) and pixels(retry).end.y <= pixels(ws.shell.scroll).end.y+1,"empty retry reachable "+str(dimensions))
 		if dimensions == Vector2i(320,500):
 			await capture("empty-home-scrolled-320x500")
 		ws.shell.scroll.scroll_vertical = 0
@@ -108,33 +121,34 @@ func run() -> void:
 	for dimensions in [Vector2i(1200,800),Vector2i(480,854),Vector2i(320,500),Vector2i(390,844)]:
 		DisplayServer.window_set_size(dimensions)
 		await geometry("live-empty-resize"+str(dimensions))
-		check(ws.find_child("StudentEmptyState",true,false).size.x <= ws.body.size.x+1,"empty composition shrinks after live resize")
+		var retry: Button = ws.find_child("EmptyHomeRetry",true,false)
+		check(is_instance_valid(retry) and retry.size.x <= ws.body.size.x+1,"empty retry fits after live resize")
 	ws.error_message = "Fictional connection error"
 	ws.render()
-	check(ws.find_child("StudentEmptyState",true,false) == null and text_in(ws,"Hindi ma-update"),"Error is not shown as a confirmed empty class")
+	check(ws.find_child("EmptyHomeRetry",true,false) == null and text_in(ws,"Hindi ma-update"),"Error is not shown as a confirmed empty class")
 	ws.error_message = ""
 	ws.loading = true
 	ws.render()
-	check(ws.find_child("StudentEmptyState",true,false) == null and ws.find_child("WorkspaceLoading",true,false) != null,"Loading stays distinct from empty")
+	check(ws.find_child("EmptyHomeRetry",true,false) == null and ws.find_child("WorkspaceLoading",true,false) != null,"Loading stays distinct from empty")
 	ws.loading = false
 	var game_only: Dictionary = item.duplicate(true)
 	game_only.content.kind = "game"
 	game_only.content.pages = []
 	ws.data.lessons = [game_only]
 	ws.render()
-	check(ws.find_child("StudentEmptyState",true,false) == null and text_in(ws,"May laro para sa iyo"),"Games-only class retains its real next action")
+	check(ws.find_child("EmptyHomeRetry",true,false) == null and text_in(ws,"May laro para sa iyo"),"Games-only class retains its real next action")
 	ws.data.lessons = [item]
 	for dimensions in [Vector2i(480,854),Vector2i(1200,800)]:
 		DisplayServer.window_set_size(dimensions)
 		await settle()
 		ws.activity_ui.activity = item.content.activities[0]
-		ws.activity_ui.record = {"id":"fake-attempt","kind":"assessment","state":"active","answers":[],"complete":false}
+		ws.activity_ui.record = {"id":"fake-attempt","lesson_id":item.id,"activity_id":item.content.activities[0].id,"kind":"assessment","state":"active","answers":[],"complete":false}
 		ws.activity_ui.feedback_index = -1
 		for route in ["activity_ready","activity_play","account_password"]:
 			ws.route = route
 			ws.render()
 			await geometry(route+str(dimensions))
-		ws.activity_ui.record = {"id":"fake-attempt","kind":"assessment","state":"feedback","answers":[{"response":1,"correct":false,"total":1,"explanation":"Sama-samang pagtulong ang bayanihan.","solution":0}],"score":0,"complete":true}
+		ws.activity_ui.record = {"id":"fake-attempt","lesson_id":item.id,"activity_id":item.content.activities[0].id,"kind":"assessment","state":"feedback","answers":[{"response":1,"correct":false,"total":1,"explanation":"Sama-samang pagtulong ang bayanihan.","solution":0}],"score":0,"complete":true}
 		ws.route = "activity_result"
 		ws.render()
 		await geometry("activity_result"+str(dimensions))
@@ -162,34 +176,32 @@ func run() -> void:
 	check(ws.find_child("AssessmentGames",true,false).get_child_count() == 1,"Only assigned assessments appear")
 	check(ws.find_child("PracticeGames",true,false).get_child_count() == 1,"Ungraded practice grouped separately")
 	var assessment_panel: PanelContainer = ws.find_child("AssessmentGames",true,false).get_child(0)
-	assessment_panel.get_child(assessment_panel.get_child_count()-1).pressed.emit()
+	assessment_panel.find_child("LaroGame1", true, false).pressed.emit()
 	check(ws.route == "overview","Game card preserves the reading prerequisite")
 	ws.data.reading = [{"lesson_id":item.id,"page":1,"complete":true}]
 	ws.route = "games"
 	ws.render()
 	assessment_panel = ws.find_child("AssessmentGames",true,false).get_child(0)
-	assessment_panel.get_child(assessment_panel.get_child_count()-1).pressed.emit()
+	assessment_panel.find_child("LaroGame1", true, false).pressed.emit()
 	check(ws.route == "activity_ready" and ws.activity_ui.activity.mode == "multiple_choice","Assessment card opens its assigned activity")
 	ws.route = "games"
 	ws.render()
 	var practice_panel: PanelContainer = ws.find_child("PracticeGames",true,false).get_child(0)
-	practice_panel.get_child(practice_panel.get_child_count()-1).pressed.emit()
+	practice_panel.find_child("LaroGame1", true, false).pressed.emit()
 	check(ws.route == "activity_ready" and ws.activity_ui.activity.mode == "flashcard","Practice card opens its assigned activity")
 	ws.data.activity_attempts = [{"id":"zero","lesson_id":item.id,"activity_id":"choice","kind":"assessment","mode":"multiple_choice","complete":true,"score":0,"answers":[{"total":1}]},{"id":"practice","lesson_id":item.id,"activity_id":"choice","kind":"practice","mode":"multiple_choice","complete":true,"score":null,"answers":[{}]}]
 	ws.route = "progress"
 	ws.render()
 	check(text_in(ws,"Iskor: 0 sa 1"),"A confirmed zero remains zero")
-	check(text_in(ws,"walang marka"),"Practice remains ungraded")
+	check(text_in(ws,"Natapos ang pagsasanay · Walang marka") or text_in(ws,"natapos na ang pagsasanay, walang marka"),"Practice remains ungraded")
 	await capture("progress-zero-and-practice")
 	ws.route = "profile"
 	ws.render()
-	ws.edit_fields.display_name.text = " "
-	for target in ws.target_buttons:
-		if target.text == "I-save ang pangalan":
-			target.pressed.emit()
-	check(ws.find_child("NameFeedback",true,false).visible,"Empty name has inline feedback")
-	check(ws.native_accounts.operation.is_empty(),"Invalid name does not start an account write")
-	await capture("profile-inline-validation")
+	ws.find_child("AkoEditProfile", true, false).pressed.emit()
+	ws.find_child("AkoEditName", true, false).pressed.emit()
+	check(ws.edit_fields.nickname.text.is_empty(), "A new account can leave the nickname blank")
+	check(text_in(ws, "Iwanang blangko"), "Ako explains how to clear the nickname")
+	await capture("profile-optional-nickname")
 	ws.clear_achievement_state()
 	check(ws.student_ui.expanded.is_empty(),"Private disclosure identities clear with session state")
 	ws.teacher = true

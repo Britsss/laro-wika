@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Laro’t Wika · Scene Gallery</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="coverage.js"></script>
+  <script defer src="gallery.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a href="#" class="wordmark">Laro’t Wika</a>
+    <span>Scene gallery</span>
+    <nav id="gallery-areas" aria-label="Gallery sections">
+      <a id="account-area" href="index.html" aria-current="page">Account entry</a>
+      <a id="teacher-area" href="teacher-workspace/index.html">Teacher workspace</a>
+      <a id="student-area" href="student-workspace/index.html">Student workspace</a>
+      <a id="website-area" href="website/index.html">Website</a>
+    </nav>
+  </header>
+  <main>
+    <header class="heading">
+      <h1 id="area-title">Account entry</h1>
+      <p id="area-description">Explore the screens teachers and students see as they sign in, set up accounts, or recover access.</p>
+      <p id="website-link" hidden><a target="_blank" rel="noopener">Open the Laro’t Wika website ↗</a></p>
+    </header>
+    <nav id="roles" aria-label="Filter by role">
+      <button type="button" data-role="" aria-pressed="true">All roles</button>
+      <button type="button" data-role="Shared" aria-pressed="false">Shared</button>
+      <button type="button" data-role="Teacher" aria-pressed="false">Teacher</button>
+      <button type="button" data-role="Student" aria-pressed="false">Student</button>
+    </nav>
+    <div class="workspace">
+      <aside aria-label="Find a scene">
+        <div class="filters">
+          <div><label for="search">Search</label><input id="search" type="search" placeholder="Find a screen or condition"></div>
+          <div><label for="flow" id="flow-label">Flow</label><select id="flow"></select></div>
+          <div><label for="condition">Condition</label><select id="condition"></select></div>
+        </div>
+        <p id="count" role="status"></p>
+        <div id="scenes"></div>
+      </aside>
+      <section id="detail" aria-labelledby="scene-title">
+        <div id="scene-header">
+          <p id="scene-meta"></p>
+          <h2 id="scene-title"></h2>
+          <p id="route"></p>
+        </div>
+        <div id="view-controls">
+          <div><label for="viewport">Capture</label><select id="viewport" aria-describedby="dimensions"></select></div>
+          <span id="dimensions"></span>
+          <a id="full-size" target="_blank" rel="noopener">Open full size ↗</a>
+        </div>
+        <figure>
+          <a id="image-link" target="_blank" rel="noopener"><img id="screenshot" alt=""></a>
+        </figure>
+        <p id="evidence"></p>
+      </section>
+      <p id="empty" hidden>No scenes match. Try another search or filter.</p>
+    </div>
+    <noscript>Enable JavaScript to browse the gallery.</noscript>
+  </main>
+  <footer><a href="coverage.json">Coverage manifest</a><span id="conditions"></span></footer>
+</body>
+</html>

@@ -9,5 +9,7 @@
             android:value="com.larowika.session.SecureSessionPlugin" />
         <meta-data android:name="org.godotengine.plugin.v2.LessonNarration"
             android:value="com.larowika.narration.LessonNarrationPlugin" />
+        <meta-data android:name="org.godotengine.plugin.v2.AndroidMicrophone"
+            android:value="com.larowika.speech.AndroidMicrophonePlugin" />
     </application>
 </manifest>

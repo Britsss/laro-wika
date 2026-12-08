@@ -4,7 +4,6 @@ const REVEAL_AFTER := 0.20
 const PAPER := Color("fff8e7")
 const Typography := preload("res://scripts/Typography.gd")
 var accent: Color
-var entry := false
 var _message := ""
 var _blocking := false
 var _elapsed := 0.0
@@ -14,7 +13,7 @@ var _status_unit := 0.0
 
 
 class StatusMark extends Control:
-	var tint: Color
+	const ARTWORK := preload("res://assets/ui-icons/loading.png")
 	var phase := 0.0
 
 	func _ready() -> void:
@@ -33,11 +32,9 @@ class StatusMark extends Control:
 			queue_redraw()
 
 	func _draw() -> void:
-		var radius := size.x * 0.37
-		var thickness := size.x * 0.12
-		var start := -PI / 2 if Motion.reduced() else phase - PI / 2
-		draw_arc(size / 2, radius, 0, TAU, 48, tint.lerp(PAPER, 0.76), thickness, true)
-		draw_arc(size / 2, radius, start, start + TAU * 0.68, 32, tint, thickness, true)
+		var dimensions := Vector2.ONE * minf(size.x, size.y)
+		draw_set_transform(size / 2.0, 0.0 if Motion.reduced() else phase)
+		draw_texture_rect(ARTWORK, Rect2(-dimensions / 2.0, dimensions), false)
 
 
 static func status_panel(message: String, tint: Color, unit := 1.0, announce := true) -> PanelContainer:
@@ -59,7 +56,6 @@ static func status_panel(message: String, tint: Color, unit := 1.0, announce := 
 	row.add_theme_constant_override("separation", roundi(12 * unit))
 	panel.add_child(row)
 	var mark := StatusMark.new()
-	mark.tint = tint
 	mark.custom_minimum_size = Vector2.ONE * 24 * unit
 	mark.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	row.add_child(mark)
@@ -138,20 +134,19 @@ func refresh_layout() -> void:
 
 
 func _layout_status() -> void:
-	var unit := _unit()
+	var unit := Presentation.display_unit(self)
 	if not is_instance_valid(_status) or not is_equal_approx(unit, _status_unit):
 		if is_instance_valid(_status):
 			_status.free()
 		_status = status_panel(_message, accent, unit, false)
 		_status_unit = unit
 		_center.add_child(_status)
-	_status.custom_minimum_size.x = minf(size.x * 0.88, 320 * unit)
-	if entry:
-		var area := get_global_transform_with_canvas().affine_inverse() * KeyboardLayout.area_in(get_viewport())
-		_center.offset_left = area.position.x
-		_center.offset_top = area.position.y
-		_center.offset_right = area.end.x - size.x
-		_center.offset_bottom = area.end.y - size.y
+	var area := get_global_transform_with_canvas().affine_inverse() * KeyboardLayout.area_in(get_viewport())
+	_status.custom_minimum_size.x = minf(area.size.x * 0.88, 320 * unit)
+	_center.offset_left = area.position.x
+	_center.offset_top = area.position.y
+	_center.offset_right = area.end.x - size.x
+	_center.offset_bottom = area.end.y - size.y
 	_center.show()
 
 

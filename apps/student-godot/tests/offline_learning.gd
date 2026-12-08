@@ -132,6 +132,7 @@ func run() -> void:
 	check(not other.can_restore(), "other student cannot read this partition")
 	other.open(vault, "https://another-project.example", backend.user_id)
 	check(not other.can_restore(), "other project cannot read this partition")
+	var confirmed_rewards: Dictionary = store.view()._confirmed_rewards
 	store.offline = true
 	disconnected = true
 	backend.disconnected = true
@@ -172,7 +173,7 @@ func run() -> void:
 	check(skipped.get("error",{}).get("code") == "lesson_locked","offline rejects skipping the preceding lesson")
 	var predecessor: Dictionary = store.view().lessons[1]
 	check(not store.queue_write({"action":"reading","lesson_id":predecessor.id,"operation_id":uuid(),"page":predecessor.content.pages.size()-1,"complete":true}).has("error"),"preceding downloaded lesson opens after local completion")
-	check(store.view()._confirmed_rewards == {"stars":0,"xp":0},"offline completions do not change confirmed reward totals")
+	check(store.view()._confirmed_rewards == confirmed_rewards,"offline completions do not change confirmed reward totals")
 	queue(store, "reading", {"page":page,"complete":true})
 	check(store.view().reading.any(func(r): return r.lesson_id == lesson_id and r.complete), "local reading unlocks linked games")
 	var games = load("res://scripts/LearningWorkspace.gd").new()
@@ -181,6 +182,12 @@ func run() -> void:
 	games.loading = false
 	games.selected_class = backend.classroom
 	for a in content.activities:
+		if a.mode == "time_attack":
+			var blocked: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"operation_id":uuid()})
+			check(blocked.get("error", {}).get("code") == "timed_online_required", "first timed assessment requires a connection")
+			var early: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"practice":true,"operation_id":uuid()})
+			check(early.get("error", {}).get("code") == "not_ready", "timed replay requires a recorded result")
+			continue
 		var started := queue(store, "start_activity", {"activity_id":a.id,"practice":false})
 		var attempt_id: String = started.activity_attempt.id
 		var queued_count: int = store.pending_count()
@@ -193,12 +200,9 @@ func run() -> void:
 		games.route = "activity_play"
 		games.render()
 		check(not games.activity_ui.record.is_empty(), "offline " + a.mode + " play screen renders")
-		if a.mode == "time_attack":
-			check(started.activity_attempt.kind == "practice", "offline Time Attack is practice")
-			check(is_instance_valid(games.activity_ui.timer_bar) and games.activity_ui.timer_bar.value > 0, "offline practice displays the local countdown")
 		for index in range(a.items.size()):
 			var item: Dictionary = a.items[index]
-			var response: Variant = item.get("solution", "review" if a.mode == "flashcard" else item.get("accepted", [""])[0])
+			var response: Variant = item.solution[0] if a.mode == "typing" else item.get("solution", item.get("accepted", [""])[0])
 			var answered := queue(store, "submit_activity", {"activity_id":a.id,"attempt_id":attempt_id,"index":index,"response":response})
 			check(answered.activity_attempt.score == null and not answered.activity_attempt.answers[index].has("correct"), "offline " + a.mode + " does not invent a score")
 			var duplicate: Dictionary = store.queue_write({"action":"submit_activity","lesson_id":lesson_id,"activity_id":a.id,"attempt_id":attempt_id,"index":index,"response":response,"operation_id":uuid()})
@@ -208,6 +212,8 @@ func run() -> void:
 		games.activity_ui.accept({"activity_attempt":store.find_record(store.view(), "activity_attempts", lesson_id, a.id),"server_time":""})
 		games.route = "activity_result"
 		games.render()
+		var early: Dictionary = store.queue_write({"action":"start_activity","lesson_id":lesson_id,"activity_id":a.id,"practice":true,"operation_id":uuid()})
+		check(early.get("error", {}).get("code") == "not_ready", "pending result does not unlock practice " + a.mode)
 	games.data = store.view()
 	games.route = "progress"
 	games.render()
@@ -229,7 +235,7 @@ func run() -> void:
 	var reopened = load("res://scripts/OfflineLearning.gd").new()
 	reopened.open(vault, backend.base_url, backend.user_id)
 	reopened.offline = true
-	check(reopened.pending_count() == count and reopened.view().activity_attempts.size() == 8, "force-close restores all work")
+	check(reopened.pending_count() == count and reopened.view().activity_attempts.size() == 7, "force-close restores all work")
 	var fresh := DisconnectedBackend.new()
 	root.add_child(fresh)
 	fresh.set_process(false)
@@ -248,17 +254,17 @@ func run() -> void:
 	var recovered: Dictionary = await reopened.synchronize(send)
 	if reopened.pending_count() > 0:
 		print("OFFLINE_PENDING=", reopened.state.queue.map(func(e): return {"action":e.body.action,"activity_id":e.body.get("activity_id", ""),"conflict":e.get("conflict",false)}), " CONFLICTS=", reopened.state.conflicts)
-	check(not recovered.has("error") and reopened.pending_count() == 0, "receipt recovery uploads all eight modes")
+	check(not recovered.has("error") and reopened.pending_count() == 0, "receipt recovery uploads all offline assessments")
 	check(calls.filter(func(c): return c.action == "start_activity" and c.operation_id == frozen.operation_id).size() == 1, "lost start is not created twice")
 	data = await reopened.refresh(send)
-	check(data.activity_attempts.filter(func(r): return r.lesson_id == lesson_id and r.complete).size() == 8, "all eight completed on server")
-	check(data._confirmed_rewards.xp == 90 and data._confirmed_rewards.stars >= 6, "sync grants distinct reading and assessment rewards")
+	check(data.activity_attempts.filter(func(r): return r.lesson_id == lesson_id and r.complete).size() == 7, "all offline assessments completed on server")
+	check(data._confirmed_rewards.xp == 110 and data._confirmed_rewards.stars >= 6, "sync grants distinct reading and assessment rewards")
 	check(reopened.view()._confirmed_rewards == data._confirmed_rewards, "reopening the result cannot duplicate rewards")
 	for record in data.activity_attempts:
 		if record.lesson_id == lesson_id:
 			check(record.score == null if record.kind == "practice" else record.score != null, "server confirms " + record.mode + " grading policy")
 	var report: Dictionary = await backend._request("/functions/v1/learning-api", {"action":"report","class_id":cid,"lesson_id":lesson_id}, true, teacher_token)
-	check(report.students.any(func(s): return s.activity_attempts.size() == 8), "teacher receives synced records")
+	check(report.students.any(func(s): return s.activity_attempts.size() == 7), "teacher receives synced records")
 	check(not (await reopened.synchronize(send)).has("error") and reopened.pending_count() == 0, "repeat sync is a no-op")
 	reopened.offline = true
 	var practice := queue(reopened, "start_activity", {"activity_id":content.activities[1].id,"practice":true})
@@ -266,13 +272,56 @@ func run() -> void:
 	await reopened.synchronize(send)
 	var separate: Dictionary = await reopened.refresh(send)
 	check(separate.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == content.activities[1].id).size() == 2, "practice receipt preserves the original assessment record")
+	# Reproduce a saved queue from the older client after another session advanced the game.
+	var activity: Dictionary = content.activities[0]
+	var started: Dictionary = await backend._learning_raw({"action":"start_activity", "lesson_id":lesson_id, "activity_id":activity.id, "practice":true, "operation_id":uuid()})
+	var base := {"lesson_id":lesson_id, "activity_id":activity.id, "attempt_id":started.activity_attempt.id}
+	var first := base.merged({"action":"submit_activity", "operation_id":uuid(), "index":0, "response":activity.items[0].solution})
+	check(not (await backend._learning_raw(first)).has("error"), "server confirms first practice answer")
+	var advance := base.merged({"action":"advance_activity", "operation_id":uuid()})
+	check(not (await backend._learning_raw(advance)).has("error"), "server advances to the second item")
+	await reopened.refresh(send)
+	first.operation_id = uuid()
+	advance.operation_id = uuid()
+	var second := base.merged({"action":"submit_activity", "operation_id":uuid(), "index":1, "response":activity.items[1].solution})
+	check(reopened.queue_write(advance).has("error") and reopened.pending_count() == 0, "an already-active game cannot queue another advance")
+	var parked: Dictionary = reopened.state.duplicate(true)
+	parked.queue = [{"body":first, "wire":first, "conflict":true}, {"body":advance, "conflict":true}, {"body":second, "conflict":true}]
+	parked.conflicts = ["May gawaing hindi ma-sync. Mananatili ang kumpirmadong sagot sa server. This request ID belongs to different details."]
+	check(reopened.commit(parked), "older queue with three conflicts saved")
+	await reopened.refresh(send)
+	check(reopened.pending_count() == 3 and reopened.waiting_count() == 0, "automatic refresh leaves old conflicts available for explicit retry")
+	backend.offline_store = reopened
+	var retry_workspace = load("res://scripts/LearningWorkspace.gd").new()
+	root.add_child(retry_workspace)
+	retry_workspace.loading = false
+	retry_workspace.selected_class = backend.classroom
+	retry_workspace.data = reopened.view()
+	for screen in ["progress", "profile"]:
+		retry_workspace.route = screen
+		retry_workspace.render()
+		var buttons: Array = retry_workspace.body.find_children("*", "Button", true, false)
+		var retry_buttons := buttons.filter(func(button): return button.text.contains("Mag-sync muli") or button.name == "ProgressSync")
+		check(retry_buttons.size() == 1, screen + " shows a retry button for parked work")
+		if retry_buttons.size() == 1:
+			retry_buttons[0].pressed.emit()
+			var wait_until := Time.get_ticks_msec() + 5000
+			while retry_workspace.busy and Time.get_ticks_msec() < wait_until:
+				await process_frame
+		var recovered_practice: Dictionary = reopened.find_attempt(reopened.view(), "activity_attempts", second)
+		check(reopened.pending_count() == 0 and reopened.state.conflicts.is_empty() and recovered_practice.complete and recovered_practice.answers.size() == 2, screen + " retries parked work and preserves the two confirmed answers")
+		if screen == "progress":
+			# Profile retries the same queue after the second answer already has a receipt.
+			check(reopened.commit(parked), "older queue restored to exercise the Profile retry")
+	retry_workspace.queue_free()
 	broken_download = true
 	await reopened.refresh(send)
 	check(reopened.valid_download(reopened.state.downloads[lesson_id]) and not reopened.download_error.is_empty(), "interrupted replacement preserves last verified download")
 	broken_download = false
 	# Another device's locked answer wins; rejected local work stays visible for review.
 	var conflict: Dictionary = reopened.state.duplicate(true)
-	conflict.queue.append({"body":{"action":"submit_activity","lesson_id":lesson_id,"activity_id":content.activities[0].id,"attempt_id":data.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == content.activities[0].id)[0].id,"index":0,"response":2,"operation_id":uuid()}})
+	var confirmed: Dictionary = data.activity_attempts.filter(func(a): return a.lesson_id == lesson_id and a.activity_id == activity.id)[0]
+	conflict.queue.append({"body":{"action":"submit_activity","lesson_id":lesson_id,"activity_id":activity.id,"attempt_id":confirmed.id,"index":0,"response":(int(confirmed.answers[0].response) + 1) % 3,"operation_id":uuid()}})
 	reopened.commit(conflict)
 	await reopened.synchronize(send)
 	check(reopened.pending_count() == 1 and reopened.state.queue[0].conflict and not reopened.state.conflicts.is_empty(), "confirmed server answer retained and local conflict surfaced")
